@@ -2,6 +2,11 @@
 
 Includes public releases and development builds. Version numbers before 1.1 retain their original format; some early build dates are unavailable.
 
+## [1.5 - Persistent playing waveform](docs/releases/v1.5.md)
+
+- MIDI/OSC-only pad activations retain or restore the currently playing audio in the Player; command feedback and automatic pad scrolling remain independent.
+- No changes to the audio engine or Show schema.
+
 ## [1.4 - Slot launch protection](docs/releases/v1.4.md)
 
 - Three independent launch controls, Global pause, a reorganized slot editor and configurable multiline tooltips.

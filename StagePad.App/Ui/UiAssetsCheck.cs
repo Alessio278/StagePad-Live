@@ -170,6 +170,27 @@ internal static class UiAssetsCheck
             snapshotField.SetValue(main,commandState);
             typeof(MainWindow).GetMethod("Show",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(main,[commandState]);
             if(!LogicalChildren(main).OfType<System.Windows.Controls.TextBlock>().Any(c=>c.Text.Contains("MIDI 1",StringComparison.Ordinal)))throw new InvalidOperationException("Command-only pad does not show its command count.");
+            var playingState=commandState with
+            {
+                Slots=[new(0,"Audio cue","Playing",1,5,1,0,null,false),commandState.Slots[0] with{Index=1}],
+                Project=commandState.Project! with{SlotCount=2,Slots=[new(){Action=SlotAction.Audio,File="test.wav"},commandState.Project!.Slots[0]]},
+                CurrentPlaying=0,LastStarted=1,TriggerSerial=1
+            };
+            snapshotField.SetValue(main,playingState);
+            var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var currentField=typeof(MainWindow).GetField("current",flags)!;
+            var activationMethod=typeof(MainWindow).GetMethod("ActivationPlayer",flags)!;
+            var showMethod=typeof(MainWindow).GetMethod("Show",flags)!;
+            var playerWave=(WaveformView)typeof(MainWindow).GetField("waveform",flags)!.GetValue(main)!;
+            currentField.SetValue(main,0);showMethod.Invoke(main,[playingState]);
+            playerWave.SetPeaks([.2f,.8f,.3f]);
+            for(int i=0;i<3;i++)
+            {
+                var target=(int)activationMethod.Invoke(main,[playingState,1])!;
+                if(target!=0)throw new InvalidOperationException("Command cue stole the playing waveform target.");
+                currentField.SetValue(main,target);showMethod.Invoke(main,[playingState]);
+                if(playerWave.Visibility!=Visibility.Visible)throw new InvalidOperationException("Playing waveform was hidden by a command cue.");
+            }
             main.Close();
             if(!closeSignal.WaitOne(100))throw new InvalidOperationException("Closing the main window did not signal shutdown.");
         }
@@ -199,7 +220,7 @@ internal static class UiAssetsCheck
         var trimCheckDialog=new MarkerWindow(0,captureState,0,null,_=>Task.FromResult(new Reply(true)),_=>Task.CompletedTask);
         if(!LogicalChildren(trimCheckDialog).OfType<System.Windows.Controls.Expander>().Any(e=>e.Header?.ToString()==L.T("Inizio e fine traccia")))throw new InvalidOperationException("Track trim controls are missing.");
         trimCheckDialog.Close();
-        System.IO.File.WriteAllText(System.IO.Path.Combine(Log.Root,"ui-check-success.json"),System.Text.Json.JsonSerializer.Serialize(new{version=AppUpdates.Current.ToString(2),passed=true,platform=Environment.OSVersion.ToString(),checks=new[]{"themed checkbox checked/unchecked/indeterminate","logo rasterization","slot editor roundtrip","MIDI volume settings","marker trigger editors","empty player without cursor","dark scrollbar corner","two-axis scrolling","waveform resize","project browser layout","marker window","quick marker insertion in applied loop","cursor-following marker field","loop controls without checkbox","command-only pad presentation","close signals","window icon"}}));
+        System.IO.File.WriteAllText(System.IO.Path.Combine(Log.Root,"ui-check-success.json"),System.Text.Json.JsonSerializer.Serialize(new{version=AppUpdates.Current.ToString(2),passed=true,platform=Environment.OSVersion.ToString(),checks=new[]{"themed checkbox checked/unchecked/indeterminate","logo rasterization","slot editor roundtrip","MIDI volume settings","marker trigger editors","empty player without cursor","dark scrollbar corner","two-axis scrolling","waveform resize","project browser layout","marker window","quick marker insertion in applied loop","cursor-following marker field","loop controls without checkbox","command-only pad presentation","playing waveform retained after command cues","close signals","window icon"}}));
         return 0;
     }
 }

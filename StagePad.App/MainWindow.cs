@@ -51,6 +51,7 @@ internal sealed partial class MainWindow : Window
     public bool Ready=>Volatile.Read(ref ready)!=0;
     private StateInfo? last;
     private int current;
+    private bool followAudioAfterCommand;
     private string? instance;
     private string localWarning = "";
     private DateTime warningUntil;
@@ -314,7 +315,33 @@ internal sealed partial class MainWindow : Window
         L.Bind(b,ContentControl.ContentProperty,text);
         b.Click+=async(_,_)=>{try{await action();}catch(Exception ex){Log.Error("ui-action",ex);}};return b;
     }
-    private void Select(int slot) { if(last!=null && (uint)slot>=last.Slots.Length)return;current = slot; if (last != null){Show(last);_ = SyncMarkerContext();} }
+    private void Select(int slot)
+    {
+        followAudioAfterCommand=false;
+        SelectPlayer(slot);
+    }
+    private void SelectPlayer(int slot)
+    {
+        if(last!=null && (uint)slot>=last.Slots.Length)return;
+        current=slot;
+        if(last!=null){Show(last);_ = RefreshWave(last);_ = SyncMarkerContext();}
+    }
+    private int ActiveAudio(StateInfo state,int preferred) => PlayerSelection.FollowAudio(preferred,state.CurrentPlaying,state.Slots.Length,
+        i=>state.Slots[i].State=="Playing" && state.Slots[i].Duration>0);
+    private int ActivationPlayer(StateInfo state,int slot)
+    {
+        if((uint)slot>=state.Slots.Length)return current;
+        followAudioAfterCommand=PlayerSelection.CommandOnly(state.Project?.Slots[slot]);
+        if(!followAudioAfterCommand)return slot;
+        int audio=ActiveAudio(state,current);
+        return audio>=0?audio:slot;
+    }
+    private void SelectForPad(int slot)
+    {
+        if(last==null){Select(slot);return;}
+        int target=ActivationPlayer(last,slot);
+        if(target!=current)SelectPlayer(target);
+    }
     private void Warn(string message) { localWarning = message; warningUntil = DateTime.UtcNow.AddSeconds(12); warning.Text = L.Message(message); }
     private async Task Send(Request request)
     { var reply = await SendReply(request); if (!reply.Ok) Warn(reply.Error ?? "Comando non riuscito."); }
@@ -352,10 +379,15 @@ internal sealed partial class MainWindow : Window
             if (reply.State != null)
             {
                 if (instance != null && instance != reply.State.Instance) Warn("Motore audio recuperato: progetto ripristinato, nessuna ripartenza automatica.");
+                if(instance!=reply.State.Instance){followAudioAfterCommand=false;seenTrigger=0;}
                 instance = reply.State.Instance; last = reply.State;
                 int? followSlot=null;
                 if (seenTrigger != last.TriggerSerial)
-                { seenTrigger = last.TriggerSerial; current = last.LastStarted;if(last.TriggerSerial>0)followSlot=current; }
+                {
+                    seenTrigger=last.TriggerSerial;
+                    if(last.TriggerSerial>0){followSlot=last.LastStarted;current=ActivationPlayer(last,last.LastStarted);}
+                }
+                if(followAudioAfterCommand && ActiveAudio(last,current) is >=0 and var audio)current=audio;
                 if((uint)current>=last.Slots.Length){current=0;waveTarget=null;waveLoaded=null;waveform.SetPeaks([]);}
                 Show(last);
                 if(followSlot is int triggered)QueueFollowTriggeredSlot(triggered,last.TriggerSerial,last.Instance);

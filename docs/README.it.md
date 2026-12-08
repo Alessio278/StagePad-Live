@@ -28,12 +28,12 @@ Le note di ogni release descrivono cosa è cambiato rispetto alla stabile preced
 
 ## Avvio rapido
 
-1. Estrai **StagePad-Live-1.4-Windows-Preview.zip** e avvia **StagePad-1.4.exe**.
+1. Estrai **StagePad-Live-1.5-Windows.zip** e avvia **StagePad-1.5.exe**.
 2. In Setup scegli dispositivo audio e porte MIDI. Parti da un buffer di 40 ms ed esegui il test audio.
 3. Carica le tracce, configura le azioni degli slot e assegna i pad con LEARN. La lingua si sceglie dall’icona ingranaggio.
 4. Salva lo show, passa a Serata e attiva SHOW LOCK. F11 apre lo schermo intero; STOP ALL ferma audio e comandi in attesa.
 
-Per provare la 1.4, apri una copia dello show 1.3. La 1.4 legge gli show precedenti e li salva nello schema 5, anche con il salvataggio automatico. Conserva l’originale per riaprirlo nella 1.3.
+Per provare la 1.5, apri una copia dello show 1.3. La 1.5 legge gli show precedenti e li salva nello schema 5, anche con il salvataggio automatico. Conserva l’originale per riaprirlo nella 1.3.
 
 ## Funzioni
 

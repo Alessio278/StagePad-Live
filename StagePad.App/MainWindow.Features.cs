@@ -85,7 +85,7 @@ internal sealed partial class MainWindow
         button.PreviewMouseLeftButtonDown += async (_, e) =>
         {
             e.Handled = true; if (held) return;
-            held = true; PressFeedback(button,true); button.CaptureMouse(); if(last?.Project?.Slots[slot].Action!=SlotAction.Marker)Select(slot); await Send(new("pad-down", slot));
+            held = true; PressFeedback(button,true); button.CaptureMouse(); if(last?.Project?.Slots[slot].Action!=SlotAction.Marker)SelectForPad(slot); await Send(new("pad-down", slot));
         };
         button.PreviewMouseLeftButtonUp += async (_, e) =>
         {
@@ -97,7 +97,7 @@ internal sealed partial class MainWindow
         {
             if (e.Key is not (Key.Space or Key.Enter)) return;
             e.Handled = true; if (e.IsRepeat || held) return;
-            held = true; PressFeedback(button,true); if(last?.Project?.Slots[slot].Action!=SlotAction.Marker)Select(slot); await Send(new("pad-down", slot));
+            held = true; PressFeedback(button,true); if(last?.Project?.Slots[slot].Action!=SlotAction.Marker)SelectForPad(slot); await Send(new("pad-down", slot));
         };
         button.PreviewKeyUp += async (_, e) =>
         {

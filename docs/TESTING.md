@@ -75,3 +75,11 @@ The Windows-targeted app and screenshot tool compiled with zero warnings/errors;
 4. Release a protected pad before three seconds, then hold it through the countdown. Repeat with a momentary MIDI controller. Check cancellation and single activation.
 5. Hover over the audio-blocking checkbox near the screen edge. Read the last line, move to another control and switch windows. Disable tips in Settings, restart, and verify that the preference persists.
 6. Check the version beside the wordmark. With LED output disabled, verify the selector shows its state only once. Apply a dedicated port and check connection or error feedback.
+
+
+## Version 1.5 - playing waveform after command-only cues
+
+- In Setup and Live, start a track with a visible waveform and markers. Trigger MIDI-only, OSC-only and MIDI+OSC pads with mouse, keyboard and mapped MIDI controller. The playing track remains selected in the Player, with waveform, cursor, times and markers; command-pad feedback and auto-scroll still follow the triggered pad.
+- Repeat rapidly, including three-second hold and early release. Check that the selected waveform never switches to command details while audio continues.
+- Start two tracks, trigger command pads, and let the displayed track finish. Confirm the remaining playing track becomes the Player target. Seek and marker controls must address the displayed track, not a command pad.
+- With no playing audio, activate a command-only pad and verify its details. Verify manual Setup selection, ordinary audio activation, Global pause, STOP ALL, Show reopening and no changes to audio output.

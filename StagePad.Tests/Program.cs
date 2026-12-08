@@ -527,6 +527,19 @@ foreach(var badCapture in new[]{new MarkerCaptureBinding(0,1),new(17,1),new(1,-1
 }
 var captureSlots=(SlotSettings[])captureProject.Slots.Clone();captureSlots[0]=captureSlots[0] with{PadChannel=16,PadNote=126};bool conflictedCapture=false;
 try{Projects.Validate(captureProject with{Slots=captureSlots});}catch(InvalidDataException){conflictedCapture=true;}Check(conflictedCapture,"marker capture key cannot collide with a slot including emergency slots");
+foreach(var action in new[]{SlotAction.Midi,SlotAction.Osc,SlotAction.MidiOsc})
+    Check(StagePad.App.PlayerSelection.CommandOnly(new SlotSettings{Action=action}),"command activation retains playing audio: "+action);
+foreach(var action in new[]{SlotAction.Audio,SlotAction.Both,SlotAction.AudioOsc,SlotAction.All})
+    Check(!StagePad.App.PlayerSelection.CommandOnly(new SlotSettings{Action=action,File="track.wav"}),"audio activation keeps normal selection: "+action);
+Check(StagePad.App.PlayerSelection.CommandOnly(new SlotSettings{Action=SlotAction.Both}),"combined cue without audio follows command policy");
+Check(!StagePad.App.PlayerSelection.CommandOnly(new SlotSettings{Action=SlotAction.Midi,EmergencyPauseAll=true}),"global pause retains normal selection");
+Check(!StagePad.App.PlayerSelection.CommandOnly(new SlotSettings{Action=SlotAction.Marker}),"marker remains independent");
+Check(!StagePad.App.PlayerSelection.CommandOnly(null),"missing settings preserve normal selection");
+Check(StagePad.App.PlayerSelection.FollowAudio(1,2,4,i=>i==1 || i==2)==1,"command keeps the currently displayed playing track");
+Check(StagePad.App.PlayerSelection.FollowAudio(3,2,4,i=>i==1 || i==2)==2,"command returns to most recently started playing track");
+Check(StagePad.App.PlayerSelection.FollowAudio(2,2,4,i=>i==1)==1,"ended track falls back to remaining playing track");
+Check(StagePad.App.PlayerSelection.FollowAudio(3,-1,4,i=>i==1)==1,"fallback tolerates absent engine playing hint");
+Check(StagePad.App.PlayerSelection.FollowAudio(99,99,4,i=>false)==-1,"no playing track preserves command details and rejects invalid indices");
 var expectedWave=new StagePad.App.WaveformIdentity("engine-a",2,10);
 Check(StagePad.App.WaveformIdentity.Accepts(expectedWave,true,"engine-a",2,10,true,[.2f,.8f]),"waveform accepts complete data for exact source identity");
 foreach(var invalidWave in new (bool Ok,string Instance,int Slot,int Revision,bool Ready)[]{(Ok:true,Instance:"engine-b",Slot:2,Revision:10,Ready:true),(true,"engine-a",3,10,true),(true,"engine-a",2,9,true),(true,"engine-a",2,10,false),(false,"engine-a",2,10,true)})

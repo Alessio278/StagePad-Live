@@ -28,12 +28,12 @@ Each release lists the changes since the previous stable version. [Read the late
 
 ## Quick start
 
-1. Extract **StagePad-Live-1.4-Windows-Preview.zip** and run **StagePad-1.4.exe**.
+1. Extract **StagePad-Live-1.5-Windows.zip** and run **StagePad-1.5.exe**.
 2. In Setup, choose the audio device and MIDI ports. Start with a 40 ms audio buffer and run the audio test.
 3. Load audio, configure slot actions and use LEARN to assign MIDI pads. Choose the interface language from the gear icon.
 4. Save the show, switch to Live and enable SHOW LOCK. F11 toggles full screen; STOP ALL stops audio and cancels pending commands.
 
-Open a copy of your 1.3 show before testing. Version 1.4 reads older shows and saves in schema 5, including when auto-save runs. Keep the original for use with 1.3.
+Open a copy of your 1.3 show before testing. Version 1.5 reads older shows and saves in schema 5, including when auto-save runs. Keep the original for use with 1.3.
 
 ## Features
 
