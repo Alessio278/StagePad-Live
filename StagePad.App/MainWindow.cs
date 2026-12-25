@@ -95,6 +95,7 @@ internal sealed partial class MainWindow : Window
         settingsButton.Width=38;settingsButton.FontSize=22;settingsButton.FontFamily=new FontFamily("Segoe UI Symbol");settingsButton.Padding=new Thickness(0);settingsButton.ToolTip="Impostazioni";
         L.Bind(settingsButton,System.Windows.Automation.AutomationProperties.NameProperty,"Impostazioni");actions.Children.Add(settingsButton);
         lockSwitch = Button("SHOW LOCK", async () => await Send(new("lock", Flag: !(last?.ShowLocked ?? false)))); lockSwitch.MinWidth = 102;
+        actions.Children.Add(Button("LIBRERIA COMANDI",()=>{if(last?.Project==null || liveView || last.ShowLocked){Warn("Apri Setup e disattiva SHOW LOCK per gestire i pacchetti.");return Task.CompletedTask;}new PackageWindow(last,SendReply){Owner=this}.ShowDialog();return Task.CompletedTask;}));
         actions.Children.Add(lockSwitch);
         var fullscreen = Button("⛶", () => { ToggleFullscreen(); return Task.CompletedTask; }); fullscreen.FontSize = 20; fullscreen.Width = 42; fullscreen.Padding = new Thickness(0);
         fullscreen.ToolTip = "Schermo intero · F11 / Esc"; actions.Children.Add(fullscreen);
@@ -153,7 +154,7 @@ internal sealed partial class MainWindow : Window
             }),Button("Configura",()=>{EditSlot(slot);return Task.CompletedTask;})));
             var learnButton=Button("LEARN",async()=>{Select(slot);await Send(new("learn",slot,Flag:last?.LearnSlot!=slot));}); learnButton.FontSize=10;
             var clear=Button("Svuota",async()=>await Send(new("clear",slot))); clear.FontSize=10;
-            panel.Children.Add(ButtonRow(learnButton,clear));
+            panel.Children.Add(ButtonRow(learnButton,clear,Button("Editor",()=>{Select(slot);OpenMarkers(SelectedPlayerPosition());return Task.CompletedTask;})));
             var volume=new Slider { Minimum=0,Maximum=1,Value=1,Margin=new Thickness(0,5,0,0),ToolTip="Volume slot" }; volumes[i]=volume; var volumeRow=new DockPanel();var percent=Text("100%",11);percent.Width=42;percent.TextAlignment=TextAlignment.Right;percent.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(percent,Dock.Right);volumeRow.Children.Add(percent);volumeRow.Children.Add(volume);panel.Children.Add(volumeRow);
             volume.ValueChanged+=(_,_)=>percent.Text=$"{volume.Value*100:0}%";
             volume.PreviewMouseLeftButtonUp+=async(_,_)=>{if(!updating) await Send(new("volume",slot,Value:(float)volume.Value));};
@@ -161,7 +162,7 @@ internal sealed partial class MainWindow : Window
             var body=new DockPanel(); accents[i]=new Border { Height=3,Background=Brush("#4A78BC"),Margin=new Thickness(14,0,14,0),CornerRadius=new CornerRadius(1.5) };
             DockPanel.SetDock(accents[i],Dock.Top);body.Children.Add(accents[i]);body.Children.Add(panel);
             cards[i]=new Border { Child=body,Margin=new Thickness(5),Background=Brush("#121D2B"),BorderThickness=new Thickness(1),BorderBrush=Brush("#26374A"),CornerRadius=new CornerRadius(13),MinHeight=242 };
-            cards[i].MouseLeftButtonDown+=(_,_)=>Select(slot);cards[i].Visibility=i<16?Visibility.Visible:Visibility.Collapsed;grid.Children.Add(cards[i]);Grid.SetRow(cards[i],i/4);Grid.SetColumn(cards[i],i%4);
+            cards[i].MouseLeftButtonDown+=(_,_)=>SelectForPad(slot);cards[i].Visibility=i<16?Visibility.Visible:Visibility.Collapsed;grid.Children.Add(cards[i]);Grid.SetRow(cards[i],i/4);Grid.SetColumn(cards[i],i%4);
         }
         ApplyGrid(setupGrid,new(),250,270);
         var player=BuildPlayer();Grid.SetRow(player,3);root.Children.Add(player);
@@ -352,7 +353,7 @@ internal sealed partial class MainWindow : Window
         bool emergencyRequest=request.Op is "play" or "pad-down" && last?.Project is {} emergencyProject && (uint)request.Slot<emergencyProject.Slots.Length && emergencyProject.Slots[request.Slot].EmergencyPauseAll;
         bool priority=request.Op=="panic" || emergencyRequest && last!.Project!.Slots[request.Slot].EmergencyHold!=true;
         bool release=request.Op=="pad-up";
-        bool independent=priority || emergencyRequest || release || request.Op is "marker-context" or "marker-loop" or "export-show" or "import-show" or "test-command" or "save-project" or "load-project" or "rename-project" or "duplicate-project" or "delete-project";
+        bool independent=priority || emergencyRequest || release || request.Op is "marker-context" or "marker-loop" or "marker-trim" or "export-show" or "import-show" or "test-command" or "save-project" or "load-project" or "rename-project" or "duplicate-project" or "delete-project";
         if (priority) Interlocked.Increment(ref uiPanicEpoch);
         long epoch = Volatile.Read(ref uiPanicEpoch);
         request = request with { Timestamp = request.Timestamp == 0 ? Environment.TickCount64 : request.Timestamp };
@@ -362,13 +363,14 @@ internal sealed partial class MainWindow : Window
         try
         {
             if (request.Op is "pad-down" or "play" or "seek" && epoch != Volatile.Read(ref uiPanicEpoch)) return new(true);
-            return await Wire.Call(pipe, request,request.Op is "export-show" or "import-show"?300000:request.Op=="marker-loop"?30000:request.Op=="test-command"?5000:request.Op is "save-project" or "load-project" or "rename-project" or "duplicate-project" or "delete-project"?20000:1800);
+            return await Wire.Call(pipe, request,request.Op is "export-show" or "import-show"?300000:request.Op is "marker-loop" or "marker-trim"?30000:request.Op=="test-command"?5000:request.Op is "save-project" or "load-project" or "rename-project" or "duplicate-project" or "delete-project"?20000:1800);
         }
         catch(OperationCanceledException) when(request.Op is "save-project" or "load-project" or "rename-project" or "duplicate-project" or "delete-project")
         {return new(false,"L’operazione non ha risposto in tempo. Controlla l’elenco progetti prima di riprovare.");}
         catch (Exception ex) { Log.Warn("ui-ipc", ex.Message); return new(false, "Motore non raggiungibile: " + ex.Message); }
         finally { if (!independent) commands.Release(); Interlocked.Decrement(ref waitingCommands); }
     }
+    private long nextPollErrorLog;
     private async Task Poll()
     {
         Volatile.Write(ref uiBeat, Environment.TickCount64);
@@ -395,7 +397,7 @@ internal sealed partial class MainWindow : Window
             }
             try { using var p = Process.GetProcessById(parent); if (p.HasExited) Close(); } catch { Close(); }
         }
-        catch { status.Text = L.T("MOTORE NON RAGGIUNGIBILE · nessun riavvio automatico delle tracce"); }
+        catch(Exception ex) { long now=Environment.TickCount64;if(now>=nextPollErrorLog){nextPollErrorLog=now+5000;Log.Error("ui-poll",ex);} status.Text = L.T("MOTORE NON RAGGIUNGIBILE · nessun riavvio automatico delle tracce"); }
         finally { polling = false; }
     }
     private void Show(StateInfo s)

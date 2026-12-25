@@ -27,6 +27,34 @@ foreach (var file in new[]{livePcm, stalePcm, legacyPcm, originalFile}) File.Wri
 SessionCache.Prune(cacheRoot);
 Check(File.Exists(livePcm) && File.Exists(legacyPcm) && File.Exists(originalFile) && !File.Exists(stalePcm),
     "startup prunes only inactive owner-tagged PCM files");
+// Exercise real named-pipe transport before installing the in-process audio test route.
+string recoverPipe="stagepad-listener-recovery-"+Guid.NewGuid().ToString("N");
+using(var recoverStop=new CancellationTokenSource())
+{
+    int accepts=0;
+    Wire.TestWaitForConnection=(listener,ct)=>Interlocked.Increment(ref accepts)<=12?Task.FromException(new IOException("Injected disconnected pipe before accept")):listener.WaitForConnectionAsync(ct);
+    var listen=Wire.Serve(recoverPipe,request=>Task.FromResult(new Reply(true,UiBeat:123)),recoverStop.Token);
+    try
+    {
+        long deadline=Environment.TickCount64+5000;
+        while(Volatile.Read(ref accepts)<13 && Environment.TickCount64<deadline)await Task.Delay(20);
+        Check(Volatile.Read(ref accepts)>=13 && !listen.IsCompleted,"listener survives 12 transient accept IO failures without exhausting eight permits");
+        try
+        {
+            bool all=true;for(int n=0;n<12;n++){var reply=await Wire.Call(recoverPipe,new("state"),5000);all &= reply.Ok && reply.UiBeat==123;}
+            Check(all,"real pipe heartbeat replies after accept recovery");
+        }
+        catch(UnauthorizedAccessException) when(Environment.GetEnvironmentVariable("STAGEPAD_TEST_RESTRICTED_IPC")=="1")
+        {Console.WriteLine("SKIP: native client access denied in restricted environment; listener recovery tested with actual server and injected accept faults.");}
+    }
+    finally
+    {
+        recoverStop.Cancel();try{await listen.WaitAsync(TimeSpan.FromSeconds(5));}catch(OperationCanceledException){}finally{Wire.TestWaitForConnection=null;}
+    }
+    Check(listen.IsCompleted,"recovered listener shuts down on cancellation");
+}
+Log.Warn("flush-check","terminal diagnostic test");Log.Flush(1000);
+Check(Directory.GetFiles(Path.Combine(folder,"logs"),"integration-*.log").Any(path=>File.ReadAllText(path).Contains("terminal diagnostic test")),"bounded log flush persists terminal diagnostics");
 string pipe = "stagepad-tests-" + Guid.NewGuid().ToString("N");
 using var input = new MidiInputModule(pipe); using var output = new MidiOutputModule(pipe);
 input.Start(); output.Start();
@@ -75,7 +103,7 @@ try
     await Task.Delay(3100);
     Check((await State()).Slots[0].TriggerCount==0,"early release discards ordinary cue");
     Check(!(await audio.Handle(new("play",0))).Ok,"plain play respects ordinary hold");
-    await Do(new("play",1));await Do(new("pad-down",0));
+    await Do(new("play",1));await Do(new("pad-down",0));await Do(new("volume",0,Value:.8f));
     await Until(s=>s.Slots[0].State=="Playing" && s.Slots[1].State=="Stopping","confirmed cue fades previous slot",4500);
     var beforeBlocked=await State();
     long otherCount=beforeBlocked.Slots[1].TriggerCount;
@@ -84,7 +112,7 @@ try
     await Until(s=>s.Slots[1].State=="Stopped","outgoing fade completes");
     Check((await State()).Slots[1].TriggerCount==otherCount,"blocked cue discarded");
     Check((await State()).OscSent==beforeBlocked.OscSent && FakeMidi.Notes.Count(n=>n==MidiCodec.ControlChange(14,42,42))==controllerCount,"blocked mixed cue sends neither OSC nor MIDI");
-    await Do(new("stop",0));await Until(s=>s.Slots[0].State=="Stopped","blocking slot stopped");
+    await Do(new("stop",0));await Until(s=>s.Slots[0].State=="Stopped","blocking slot stopped");await Do(new("volume",0,Value:1));
     await Do(new("play",1));await Until(s=>s.Slots[1].State=="Playing","fresh launch accepted after unlock");
     await Do(new("panic"));await Until(s=>s.Slots[1].State=="Stopped","reset protection test");
     await Configure(0,s=>s with{BlockOtherStarts=false,StopOthersOnStart=false,HoldToStart=false});
@@ -609,7 +637,17 @@ try
     await Until(s=>s.Project!.Slots[4].Markers.Any(m=>m.Id==insideLoopMarker.Id) && s.Project.Slots[4].MarkerLoop==loopConfig && s.Slots[4].State=="Playing","adding marker after applying loop updates list data without interrupting playback");
     await Do(new("marker-edit",4,Origin:markerInstance,Marker:insideLoopMarker with{Label="Edited inside loop"},MarkerId:insideLoopMarker.Id,SourceRevision:markerRevision));
     await Until(s=>s.Project!.Slots[4].Markers.Any(m=>m.Id==insideLoopMarker.Id && m.Label=="Edited inside loop"),"new marker in applied loop remains editable");
-    await Do(new("marker-delete",4,Origin:markerInstance,MarkerId:insideLoopMarker.Id,SourceRevision:markerRevision));
+    var extraLoopMarker=new AudioMarker{Seconds=2.15,Label="Batch second"};
+    await Do(new("marker-add",4,Origin:markerInstance,Marker:extraLoopMarker,SourceRevision:markerRevision));
+    await Until(s=>s.Project!.Slots[4].Markers.Length==4,"second batch marker created");
+    var loopBatchIds=new[]{insideLoopMarker.Id,extraLoopMarker.Id};
+    var bulkCue=new AudioMarker{MidiTrigger=new(){Channel=4}};
+    await Do(new("marker-bulk-triggers",4,Origin:markerInstance,SourceRevision:markerRevision,Marker:bulkCue,MarkerIds:loopBatchIds));
+    await Until(s=>s.Project!.Slots[4].Markers.Count(m=>loopBatchIds.Contains(m.Id) && m.MidiTrigger==bulkCue.MidiTrigger)==2,"batch MIDI applies atomically during playback");
+    Check(!(await audio.Handle(new("marker-bulk-delete",4,Origin:markerInstance,SourceRevision:markerRevision,MarkerIds:[loopEndMarker.Id,insideLoopMarker.Id]))).Ok,"batch deletion cannot remove protected loop endpoint");
+    Check((await State()).Project!.Slots[4].Markers.Length==4,"rejected batch does not delete any marker");
+    await Do(new("marker-bulk-triggers",4,Origin:markerInstance,SourceRevision:markerRevision,Marker:new AudioMarker(),MarkerIds:loopBatchIds));
+    await Do(new("marker-bulk-delete",4,Origin:markerInstance,SourceRevision:markerRevision,MarkerIds:loopBatchIds));
     await Until(s=>s.Project!.Slots[4].Markers.Length==2 && s.Project.Slots[4].MarkerLoop==loopConfig,"deleting non-endpoint marker preserves applied loop");
     Check((await State()).MemoryBytes==loopMemoryBeforeEdit,"marker changes do not rebuild or leak loop PCM");
     Check(!(await audio.Handle(new("marker-loop",4,Origin:markerInstance,SourceRevision:markerRevision))).Ok,"loop reconfiguration blocked during live audio");
@@ -811,6 +849,38 @@ try
     await Do(new("panic"));await Until(s=>s.Slots[0].State=="Stopped","idle before volume persistence");
     string volumeShow=Path.Combine(folder,"volume-show.json");await Do(new("save-project",Path:volumeShow));
     Check(ProjectFiles.Read(volumeShow).DefaultSlotVolume==.45f && ProjectFiles.Read(volumeShow).Slots[0].Volume==.31f,"show save retains default and current individual volumes");
+    await Configure(0,s=>s with{FixedVolume=.42f,Mode=PlayMode.OneShot});
+    await Do(new("midi-volume-controls",MasterControl:new(),TrackControl:new(3,11)));
+    await Do(new("play",0));await Until(s=>s.Slots[0].State=="Playing" && s.Slots[0].Volume==.42f,"fixed volume preset on real coordinator start");
+    FakeMidi.Emit(MidiCodec.ControlChange(3,11,0));await Task.Delay(150);Check((await State()).Slots[0].Volume==.42f,"fixed volume ignores track MIDI CC");
+    await Do(new("volume",0,Value:.63f));await Until(s=>s.Slots[0].Volume==.63f,"manual fixed-slot adjustment allowed");Check((await State()).Project!.Slots[0].FixedVolume==.42f,"manual change leaves preset intact");
+    await Do(new("play",0));await Until(s=>s.Slots[0].Volume==.42f,"new start restores fixed volume");await Do(new("panic"));await Until(s=>s.Slots[0].State=="Stopped","stop fixed volume test");
+    using(var packageReceiver=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0)))
+    {
+        int packagePort=((System.Net.IPEndPoint)packageReceiver.Client.LocalEndPoint!).Port;
+        var beforePackageRoute=await State();
+        await Do(new("configure",Routing:beforePackageRoute.Project!.Routing with{MidiInput="1:2:Fake MIDI",MidiOutput="1:2:Fake MIDI"}));
+        var packageSnapshot=await Until(s=>s.ProjectRevision>beforePackageRoute.ProjectRevision && s.MidiIn?.Status=="Connesso" && s.MidiOut?.Status=="Connesso","package routing confirmed in fresh snapshot");var livePack=new CommandPackage{Name="Library integration",Midi=[new(){Kind=MidiKind.ControlChange,Channel=2,Controller=44,ControlValue=55}],Osc=[new(){Port=packagePort,Address="/package/shared"}]};
+        await Do(new("command-library",Origin:packageSnapshot.Instance,Epoch:packageSnapshot.ProjectRevision,CommandLibrary:[livePack]));
+        await Until(s=>s.Project!.CommandLibrary.Any(p=>p.Id==livePack.Id),"new package stored");
+        await Configure(1,s=>s with{Action=SlotAction.Midi,Mode=PlayMode.OneShot,EmergencyPauseAll=false,HoldToStart=false,CommandPackageIds=[livePack.Id]});
+        await Until(s=>s.Project!.Slots[1].CommandPackageIds.SequenceEqual(new[]{livePack.Id}),"coordinator stores package assignment");
+        int PackageCcCount()=>FakeMidi.Notes.Count(raw=>(raw&255)==0xB1 && ((raw>>8)&127)==44 && ((raw>>16)&127)==55);
+        int beforePackageCc=PackageCcCount();long beforePackageOsc=(await State()).OscSent;
+        await Do(new("play",1));await Until(s=>s.OscSent>beforePackageOsc && PackageCcCount()>beforePackageCc,"shared package sends MIDI and OSC from a command slot");
+        Check(System.Text.Encoding.ASCII.GetString((await packageReceiver.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2))).Buffer).Split('\0')[0]=="/package/shared","slot package sends its configured OSC path");
+        packageSnapshot=await State();Check(!(await audio.Handle(new("command-library",Origin:packageSnapshot.Instance,Epoch:packageSnapshot.ProjectRevision,CommandLibrary:[]))).Ok,"coordinator refuses deleting assigned package");
+        var packageMarker=new AudioMarker{Seconds=.12,Label="Shared package",CommandPackageIds=[livePack.Id]};
+        int packageSourceRevision=packageSnapshot.Slots[0].Revision;string packageOrigin=packageSnapshot.Instance;
+        await Do(new("marker-add",0,Origin:packageOrigin,SourceRevision:packageSourceRevision,Marker:packageMarker));
+        await Until(s=>s.Project!.Slots[0].Markers.Any(m=>m.Id==packageMarker.Id),"marker stores reference to same package");
+        beforePackageCc=PackageCcCount();beforePackageOsc=(await State()).OscSent;
+        await Do(new("play",0));await Until(s=>s.OscSent>beforePackageOsc && PackageCcCount()>beforePackageCc,"shared package sends MIDI and OSC from an audio marker");
+        Check(System.Text.Encoding.ASCII.GetString((await packageReceiver.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2))).Buffer).Split('\0')[0]=="/package/shared","marker package sends the same configured OSC path");
+        await Do(new("panic"));await Until(s=>s.Slots[0].State=="Stopped","stop package marker test");
+        await Do(new("marker-delete",0,Origin:packageOrigin,SourceRevision:packageSourceRevision,MarkerId:packageMarker.Id));
+        await Configure(1,s=>s with{CommandPackageIds=[],Action=SlotAction.None});packageSnapshot=await Until(s=>s.Project!.Slots[1].CommandPackageIds.Length==0 && !s.Project.Slots[0].Markers.Any(m=>m.Id==packageMarker.Id),"package unassigned from slot and marker");await Do(new("command-library",Origin:packageSnapshot.Instance,Epoch:packageSnapshot.ProjectRevision,CommandLibrary:[]));
+    }
     var ledDriver=new MidiPadFeedback();FakeMidi.OutEntered.Reset();FakeMidi.OutGate.Reset();
     try
     {

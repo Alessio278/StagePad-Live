@@ -2,7 +2,7 @@ namespace StagePad.Core;
 
 public enum VoiceState { Empty, Ready, Playing, Paused, Stopped, Ended, Error, Stopping }
 public enum AudioOp { Install, Play, Pause, Stop, Volume, Master, Test, Configure, Trigger, Release, Seek, Loop, Markers, Trim }
-public readonly record struct AudioCommand(AudioOp Op, int Slot = 0, float Value = 0, IAudioSource? Source = null, long Ticket = 0, int Epoch = 0, PlayMode Mode = PlayMode.OneShot, int FadeInMs = 5, int FadeOutMs = 5, long Frame = 0, SeekBuffer? Seek = null, LoopRegion? Loop = null, AudioMarker[]? Markers=null,int MarkerVersion=0,int SignalEpoch=0, TrimRegion? Trim=null, bool StopOthers=false);
+public readonly record struct AudioCommand(AudioOp Op, int Slot = 0, float Value = 0, IAudioSource? Source = null, long Ticket = 0, int Epoch = 0, PlayMode Mode = PlayMode.OneShot, int FadeInMs = 5, int FadeOutMs = 5, long Frame = 0, SeekBuffer? Seek = null, LoopRegion? Loop = null, AudioMarker[]? Markers=null,int MarkerVersion=0,int SignalEpoch=0, TrimRegion? Trim=null, bool StopOthers=false,float? FixedVolume=null,GainPoint[]? GainPoints=null);
 public readonly record struct MarkerSignal(int Slot,int Index,AudioMarker Marker,int Version,int SignalEpoch,int Epoch,long Tick);
 public readonly record struct VoiceView(VoiceState State, long Frame, long Frames, float Volume, long Starvations, long LoopPass=0);
 
@@ -41,6 +41,8 @@ public sealed class Mixer
         public long Frame, Starvations;
         public int State;
         public float Volume = 1, Gain, Envelope, ReleaseStep;
+        public float? FixedVolume;
+        public GainPoint[] GainPoints=[];public int GainSegment;
         public PlayMode Mode;
         public int FadeIn = 240, FadeOut = 240;
         public SeekBuffer? Seek;
@@ -73,7 +75,7 @@ public sealed class Mixer
         if((VoiceState)voice.State!=VoiceState.Playing)return;
         for(int i=0;i<voice.Markers.Length;i++)
         {
-            var marker=voice.Markers[i];if(marker.MidiTrigger==null && marker.OscTrigger==null)continue;
+            var marker=voice.Markers[i];if(marker.MidiTrigger==null && marker.OscTrigger==null && marker.CommandPackageIds.Length==0)continue;
             long frame=(long)Math.Round(marker.Seconds*Rate);
             if((frame>from || includeStart && frame==from) && frame<=to)
                 if(!markerSignals.TryWrite(new(slot,i,marker,voice.MarkerVersion,voice.SignalEpoch,voice.EventEpoch,Environment.TickCount64)))Interlocked.Increment(ref markerDrops);
@@ -133,6 +135,9 @@ public sealed class Mixer
                     Volatile.Write(ref v.State, (int)(c.Source == null ? VoiceState.Empty : VoiceState.Ready));
                     break;
                 case AudioOp.Configure:
+                    v.GainPoints=c.GainPoints??[];v.GainSegment=0;
+                    float? newFixed=c.FixedVolume is float fixedGain && float.IsFinite(fixedGain) && fixedGain is >=0 and <=1?fixedGain:null;
+                    if(newFixed!=v.FixedVolume && newFixed is float preset)v.Volume=preset;v.FixedVolume=newFixed;
                     v.Mode = c.Mode; v.FadeIn = Math.Max(1, c.FadeInMs * Rate / 1000); v.FadeOut = Math.Max(1, c.FadeOutMs * Rate / 1000); break;
                 case AudioOp.Trigger:
                     if (v.Source == null) break;
@@ -198,6 +203,7 @@ public sealed class Mixer
         else if(v.Frame<v.Start || v.Frame>=v.End){v.Frame=v.Loop?.Start??v.Start;v.Seek=v.Loop==null?v.Trim?.Preview:null;v.EmitInitial=true;}
         else if(v.Loop is {} loop && (v.Frame<loop.Start || v.Frame>=loop.End))
         {v.Frame=loop.Start;v.Seek=null;v.EmitInitial=true;}
+        if(v.FixedVolume is float preset)v.Volume=preset;
         v.Gain=v.Volume;v.Envelope=0;v.SeekGain=1;
     }
     private void ApplyPanic()
@@ -280,8 +286,9 @@ public sealed class Mixer
                                     if(frame>=loop.Start)edge=Math.Min(edge,(frame-loop.Start+1)/240f);
                                     edge=Math.Min(edge,(loop.End-frame)/240f);
                                 }
-                                if(loop==null && v.Trim!=null)edge=Math.Min(edge,(v.End-v.Frame-i)/(float)v.FadeOut);
-                                float amplitude=v.Gain*v.Envelope*v.SeekGain*edge;
+                                if(loop==null)edge=Math.Min(edge,(v.End-v.Frame-i)/(float)v.FadeOut);
+                                float automation=VolumeEnvelope.At(v.GainPoints,v.Frame+i,ref v.GainSegment);
+                                float amplitude=v.Gain*v.Envelope*v.SeekGain*edge*automation;
                                 int j=i*2,k=(done+i)*2;
                                 target[k]+=scratch[j]*amplitude;target[k+1]+=scratch[j+1]*amplitude;
                             }

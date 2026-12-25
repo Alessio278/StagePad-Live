@@ -13,6 +13,88 @@ internal static class UiAssetsCheck
         foreach(object child in LogicalTreeHelper.GetChildren(parent))
             if(child is DependencyObject dependency){yield return dependency;foreach(var descendant in LogicalChildren(dependency))yield return descendant;}
     }
+    private static void CheckAudioEditorLayout(MarkerWindow dialog)
+    {
+        var root=(FrameworkElement)dialog.Content;
+        var tabControl=LogicalChildren(dialog).OfType<System.Windows.Controls.TabControl>().Single();
+        var tabItems=tabControl.Items.Cast<System.Windows.Controls.TabItem>().ToArray();
+        var wave=LogicalChildren(dialog).OfType<WaveformView>().Single();
+        var envelope=LogicalChildren(dialog).OfType<EnvelopeView>().Single();
+        wave.SetPeaks(Enumerable.Range(0,200).Select(i=>(float)(.15+.6*Math.Abs(Math.Sin(i*.21))*Math.Abs(Math.Cos(i*.071)))).ToArray());
+        envelope.SetPoints([]);
+        if(!envelope.Read().SequenceEqual(new VolumePoint[]{new(0,1),new(5,1)}))throw new InvalidOperationException("Envelope anchors not present by default.");
+        envelope.SetPoints([new(0,1),new(1,.75f),new(2.5,.5f),new(4,.25f),new(5,0)]);
+        string? capture=Environment.GetEnvironmentVariable("STAGEPAD_EDITOR_CHECK_CAPTURE");
+        string language=L.Current.Code;
+        try
+        {
+            foreach(string code in new[]{"it","en","es","fr"})
+            {
+                L.Current.Code=code;L.Current.Refresh();
+                foreach(var size in new[]{new Size(960,690),new Size(680,520)})
+                {
+                    for(int i=0;i<tabItems.Length;i++)
+                    {
+                        tabControl.SelectedIndex=i;root.Measure(size);root.Arrange(new Rect(size));root.UpdateLayout();
+                        var tab=tabItems[i];tab.ApplyTemplate();
+                        if(tab.Template.FindName("Chrome",tab) is not System.Windows.Controls.Border chrome || chrome.Background is not SolidColorBrush fill || fill.Color!=Color.FromRgb(0x23,0x48,0x3F))
+                            throw new InvalidOperationException("Audio editor active tab is not themed.");
+                        if(tab.ActualWidth<=0 || tab.ActualHeight<40 || tabControl.ActualHeight<=tab.ActualHeight || tabItems.Any(t=>Math.Abs(t.ActualWidth-tab.ActualWidth)>2))
+                            throw new InvalidOperationException("Audio editor tabs are not equally sized or content is clipped.");
+                        if((envelope.Visibility==Visibility.Visible)!=(i==2) || wave.IsHitTestVisible!=(i!=2))throw new InvalidOperationException("Audio editor mode wave interaction not isolated.");
+                        if(i==2)
+                        {
+                            foreach(float gain in new[]{0f,.25f,.5f,.75f,1f})
+                            {
+                                var point=new VolumePoint(2.5,gain);var roundtrip=envelope.Value(envelope.Position(point));
+                                if(Math.Abs(roundtrip.Gain-gain)>.00001 || Math.Abs(roundtrip.Seconds-point.Seconds)>.00001)
+                                    throw new InvalidOperationException("Envelope grid/point coordinate roundtrip failed.");
+                            }
+                            if(Math.Abs(wave.ActualWidth-envelope.Plot.Width)>2)throw new InvalidOperationException("Waveform timeline is not aligned with the gain scale.");
+                        }
+                        if(capture!=null && code=="it")
+                        {
+                            System.IO.Directory.CreateDirectory(capture);var bitmap=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);bitmap.Render(root);
+                            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var file=System.IO.File.Create(System.IO.Path.Combine(capture,$"editor-{(int)size.Width}-{i}.png"));encoder.Save(file);
+                        }
+                    }
+                }
+            }
+        }
+        finally{L.Current.Code=language;L.Current.Refresh();tabControl.SelectedIndex=0;}
+        tabControl.SelectedIndex=2;root.Measure(new Size(960,690));root.Arrange(new Rect(0,0,960,690));root.UpdateLayout();
+        dialog.SetViewport(new TimelineViewport(.25,.5));
+        if(Math.Abs(wave.SourceAt(0)-.25)>1e-8 || Math.Abs(wave.SourceAt(wave.ActualWidth)-.75)>1e-8 || Math.Abs(envelope.Value(envelope.Position(new VolumePoint(2.8,.42f))).Seconds-2.8)>1e-8)
+            throw new InvalidOperationException("Zoomed waveform and gain automation coordinates drifted.");
+        // Native editor draft operations at a zoomed viewport. Simulate an interrupted drag,
+        // a competing right click, another point addition and reset while editing.
+        envelope.SetPoints([new(0,1),new(2.5,.4f),new(5,1)]);
+        var original= new VolumePoint(2.5,.4f);var target=new VolumePoint(2.8,.65f);
+        if(!envelope.BeginPointEdit(envelope.Position(original)) || !envelope.MovePointEdit(envelope.Position(target)) || envelope.RemovePointAt(envelope.Position(target)))
+            throw new InvalidOperationException("Envelope drag state or concurrent deletion incorrect.");
+        envelope.FinishPointEdit(envelope.Position(target));
+        if(!envelope.Read().Any(p=>Math.Abs(p.Seconds-target.Seconds)<.00001 && Math.Abs(p.Gain-target.Gain)<.00001) || !envelope.RemovePointAt(envelope.Position(target)))
+            throw new InvalidOperationException("Envelope point move/delete failed.");
+        var added=new VolumePoint(2.25,.25f);
+        if(!envelope.BeginPointEdit(envelope.Position(added)) || envelope.Read().Length!=3)throw new InvalidOperationException("Could not insert envelope point.");
+        envelope.SetPoints([]);
+        if(envelope.MovePointEdit(envelope.Position(target)) || envelope.Read().Length!=2)throw new InvalidOperationException("Reset retained a stale drag index.");
+        dialog.SetViewport(TimelineViewport.Full);
+        var endpoint=new VolumePoint(0,1);var moveEndpoint=new VolumePoint(.9,.6f);
+        if(!envelope.BeginPointEdit(envelope.Position(endpoint)) || !envelope.MovePointEdit(envelope.Position(moveEndpoint)))throw new InvalidOperationException("Could not edit initial endpoint.");
+        envelope.FinishPointEdit(envelope.Position(moveEndpoint));
+        if(Math.Abs(envelope.Read()[0].Gain-.6f)>.00001 || envelope.Read()[0].Seconds!=0)throw new InvalidOperationException("Endpoint time moved during drag.");
+        // Rich envelope draw repeatedly under simulated mouse movement, without touching audio.
+        envelope.SetPoints(Enumerable.Range(0,64).Select(i=>new VolumePoint(i*5d/63,(i%11)/10f)).ToArray());
+        var densePoint=envelope.Read()[32];if(!envelope.BeginPointEdit(envelope.Position(densePoint)))throw new InvalidOperationException("Dense envelope point not selectable.");
+        for(int i=0;i<30;i++)
+        {
+            var next=densePoint with{Gain=(i%10)/10f};envelope.MovePointEdit(envelope.Position(next));
+            root.UpdateLayout();var raster=new RenderTargetBitmap(960,690,96,96,PixelFormats.Pbgra32);raster.Render(root);
+        }
+        envelope.FinishPointEdit(envelope.Position(densePoint));if(envelope.Read().Length!=64)throw new InvalidOperationException("Dense drag lost points.");
+        tabControl.SelectedIndex=0;
+    }
     public static int Run()
     {
         AppUpdates.ValidateBinary(Environment.ProcessPath!,AppUpdates.Current);
@@ -135,6 +217,26 @@ internal static class UiAssetsCheck
         }
         var markerState=new StateInfo("check","Audio pronto",null,null,40,1,0,0,false,[],[new(0,"Check","Ready",0,5,1,0,null,false)],Project:new(){Slots=[new(){Markers=[new(){Seconds=1,Label="Ingresso"}]}],SlotCount=1});
         var markerDialog=new MarkerWindow(0,markerState,0,null,_=>Task.FromResult(new Reply(true)),_=>Task.CompletedTask);
+        var audioTabs=LogicalChildren(markerDialog).OfType<System.Windows.Controls.TabItem>().Select(t=>t.Header?.ToString()).ToArray();
+        if(!audioTabs.Contains(L.T("Marker")) || !audioTabs.Contains(L.T("Riproduzione")) || !audioTabs.Contains(L.T("Automazione volume")))throw new InvalidOperationException("Audio editor modes missing.");
+        // A quick marker is a direct, source-revision-bound command in every playback state.
+        foreach(string playback in new[]{"Ready","Stopped","Paused","Playing","Ended"})
+        {
+            var snapshot=markerState with{Slots=[markerState.Slots[0] with{State=playback,Revision=7}]};
+            var request=MainWindow.QuickMarkerRequest(snapshot,0,2.25);
+            if(request is not {Op:"marker-add",Slot:0,SourceRevision:7,Marker:{Seconds:2.25,Label:"Marker 2"}} || request.Origin!=snapshot.Instance)
+                throw new InvalidOperationException("Quick marker command failed for "+playback);
+            if(MainWindow.QuickMarkerRequest(snapshot with{ShowLocked=true},0,2.25)!=null || MainWindow.QuickMarkerRequest(snapshot with{Slots=[snapshot.Slots[0] with{Loading=true}]},0,2.25)!=null)
+                throw new InvalidOperationException("Quick marker ignored locked or loading state.");
+        }
+        CheckAudioEditorLayout(markerDialog);
+        var fixedEditor=new SlotEditor(0,new(){Action=SlotAction.Audio,FixedVolume=.37f},_=>Task.FromResult(new Reply(true)));
+        if(fixedEditor.Read().FixedVolume!=.37f)throw new InvalidOperationException("Fixed volume editor roundtrip failed.");fixedEditor.Close();
+        var samplePackage=new CommandPackage{Name="Package check",Midi=[new(){Channel=4}],Osc=[new(){Address="/check"}]};
+        var packageEditor=new SlotEditor(0,new(){Action=SlotAction.MidiOsc,CommandPackageIds=[samplePackage.Id]},_=>Task.FromResult(new Reply(true)),packages:[samplePackage]);
+        if(!packageEditor.Read().CommandPackageIds.SequenceEqual(new[]{samplePackage.Id}) || packageEditor.Read().Action!=SlotAction.MidiOsc)throw new InvalidOperationException("Package assignment editor roundtrip failed.");packageEditor.Close();
+        var packageState=markerState with{Project=markerState.Project! with{CommandLibrary=[samplePackage]}};
+        var packageWindow=new PackageWindow(packageState,_=>Task.FromResult(new Reply(true)));new WindowInteropHelper(packageWindow).EnsureHandle();packageWindow.Close();
         new WindowInteropHelper(markerDialog).EnsureHandle();markerDialog.Update(markerState with{ShowLocked=true});markerDialog.Close();
         var a=new AudioMarker{Seconds=1,Label="Loop start"};var b=new AudioMarker{Seconds=4,Label="Loop end"};
         var appliedLoop=new MarkerLoop(true,a.Id,b.Id);
@@ -156,6 +258,12 @@ internal static class UiAssetsCheck
         captureState=captureState with{Slots=[captureState.Slots[0] with{Position=2.75}]};captureDialog.Update(captureState);
         if(!LogicalChildren(captureDialog).OfType<System.Windows.Controls.TextBox>().Any(c=>c.Text==AudioMarkers.Format(2.75)))throw new InvalidOperationException("Marker position field did not follow a cursor move while the editor was open.");
         if(LogicalChildren(captureDialog).OfType<System.Windows.Controls.CheckBox>().Any())throw new InvalidOperationException("Obsolete loop checkbox remains in marker editor.");
+        var markerSelection=LogicalChildren(captureDialog).OfType<System.Windows.Controls.ListBox>().Single();
+        markerSelection.SelectAll();
+        if(markerSelection.SelectedItems.Count!=3 || !LogicalChildren(captureDialog).OfType<System.Windows.Controls.Button>().Any(b=>Equals(b.Content,L.T("Applica trigger"))))
+            throw new InvalidOperationException("Multiple marker selection is not exposed in the editor.");
+        captureDialog.Update(captureState);
+        if(markerSelection.SelectedItems.Count!=3)throw new InvalidOperationException("Polling cleared marker multiselection.");
         captureDialog.Close();
         string signalSuffix="-test-"+Guid.NewGuid().ToString("N");
         using(var closeSignal=LifecycleSignals.Create(signalSuffix))
@@ -173,7 +281,7 @@ internal static class UiAssetsCheck
             var playingState=commandState with
             {
                 Slots=[new(0,"Audio cue","Playing",1,5,1,0,null,false),commandState.Slots[0] with{Index=1}],
-                Project=commandState.Project! with{SlotCount=2,Slots=[new(){Action=SlotAction.Audio,File="test.wav"},commandState.Project!.Slots[0]]},
+                Project=commandState.Project! with{SlotCount=2,Slots=[new(){Action=SlotAction.Audio,File="test.wav",Markers=[new(){Seconds=2,Label="A"}]},commandState.Project!.Slots[0]]},
                 CurrentPlaying=0,LastStarted=1,TriggerSerial=1
             };
             snapshotField.SetValue(main,playingState);
@@ -190,6 +298,16 @@ internal static class UiAssetsCheck
                 if(target!=0)throw new InvalidOperationException("Command cue stole the playing waveform target.");
                 currentField.SetValue(main,target);showMethod.Invoke(main,[playingState]);
                 if(playerWave.Visibility!=Visibility.Visible)throw new InvalidOperationException("Playing waveform was hidden by a command cue.");
+            }
+            var otherAudio=playingState with{Slots=[playingState.Slots[0],new(1,"Other audio","Stopped",0,6,1,0,null,false)],Project=playingState.Project! with{Slots=[playingState.Project!.Slots[0],new(){Action=SlotAction.Audio,File="other.wav",Markers=[new(){Seconds=3,Label="B"}]}]}};
+            snapshotField.SetValue(main,otherAudio);
+            var markerField=typeof(WaveformView).GetField("markers",flags)!;
+            var inkField=typeof(WaveformView).GetField("markerInk",flags)!;
+            playerWave.Measure(new Size(500,120));playerWave.Arrange(new Rect(0,0,500,120));
+            foreach(int target in new[]{1,0,1,0})
+            {
+                currentField.SetValue(main,target);showMethod.Invoke(main,[otherAudio]);playerWave.SetPeaks([.1f,.5f,.2f]);
+                if(((AudioMarker[])markerField.GetValue(playerWave)!).Single().Label!=(target==0?"A":"B") || ((Array)inkField.GetValue(playerWave)!).Length!=1)throw new InvalidOperationException("Audio slot switching lost or retained stale waveform marker ink.");
             }
             main.Close();
             if(!closeSignal.WaitOne(100))throw new InvalidOperationException("Closing the main window did not signal shutdown.");
@@ -220,7 +338,7 @@ internal static class UiAssetsCheck
         var trimCheckDialog=new MarkerWindow(0,captureState,0,null,_=>Task.FromResult(new Reply(true)),_=>Task.CompletedTask);
         if(!LogicalChildren(trimCheckDialog).OfType<System.Windows.Controls.Expander>().Any(e=>e.Header?.ToString()==L.T("Inizio e fine traccia")))throw new InvalidOperationException("Track trim controls are missing.");
         trimCheckDialog.Close();
-        System.IO.File.WriteAllText(System.IO.Path.Combine(Log.Root,"ui-check-success.json"),System.Text.Json.JsonSerializer.Serialize(new{version=AppUpdates.Current.ToString(2),passed=true,platform=Environment.OSVersion.ToString(),checks=new[]{"themed checkbox checked/unchecked/indeterminate","logo rasterization","slot editor roundtrip","MIDI volume settings","marker trigger editors","empty player without cursor","dark scrollbar corner","two-axis scrolling","waveform resize","project browser layout","marker window","quick marker insertion in applied loop","cursor-following marker field","loop controls without checkbox","command-only pad presentation","playing waveform retained after command cues","close signals","window icon"}}));
+        System.IO.File.WriteAllText(System.IO.Path.Combine(Log.Root,"ui-check-success.json"),System.Text.Json.JsonSerializer.Serialize(new{version=AppUpdates.Current.ToString(2),passed=true,platform=Environment.OSVersion.ToString(),checks=new[]{"themed checkbox checked/unchecked/indeterminate","logo rasterization","slot editor roundtrip","MIDI volume settings","marker trigger editors","empty player without cursor","dark scrollbar corner","two-axis scrolling","waveform resize","project browser layout","marker window","audio editor modes, dark tab layout and resized gain scale in four languages; zoomed point add/move/delete, reset during drag and 64-point rendering","direct quick marker request in all playback states","fixed volume editor","package assignment and library window","quick marker insertion in applied loop","cursor-following marker field","loop controls without checkbox","command-only pad presentation","playing waveform retained after command cues","close signals","window icon"}}));
         return 0;
     }
 }

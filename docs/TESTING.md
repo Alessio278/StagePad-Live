@@ -83,3 +83,30 @@ The Windows-targeted app and screenshot tool compiled with zero warnings/errors;
 - Repeat rapidly, including three-second hold and early release. Check that the selected waveform never switches to command details while audio continues.
 - Start two tracks, trigger command pads, and let the displayed track finish. Confirm the remaining playing track becomes the Player target. Seek and marker controls must address the displayed track, not a command pad.
 - With no playing audio, activate a command-only pad and verify its details. Verify manual Setup selection, ordinary audio activation, Global pause, STOP ALL, Show reopening and no changes to audio output.
+
+## Version 1.6 (built from stable 1.5)
+
+- Work with a backup copy of a 1.5 Show. Reopen after saving as schema 6. Verify all existing inline commands and marker-linked trims/loops are preserved. Do not overwrite the original when upgrading to 1.6.
+- Create a sequence in Command packages containing MIDI CC/note and OSC messages. Assign it to a command pad and a marker; test both against actual devices. Modify the package once and check that both references use the new commands. Check invalid references, deletion protection, ordering within each protocol, PANIC and SHOW LOCK.
+- Mark a slot with Fixed volume and choose a preset. Play it, attempt current-track MIDI volume changes, adjust manually, pause/resume, then stop/start: MIDI must not alter that slot; manual changes survive pause/resume; a new start restores the preset. Master controls remain independent. Check persistence after reopening.
+- Select another audio slot and return while the original is playing. Its markers and waveform must be restored. Activate a MIDI/OSC-only pad and verify the playing audio remains displayed.
+- In the expanded audio editor, add, move and delete markers; assign packages; set start/end independently of markers and test fades and existing loops. Add/move/remove attenuation points, apply, play, verify envelope shape at output, seek, loop and reopen. Check that edits requiring stopped audio cannot alter an active or replaced source.
+- Complete normal Build.ps1, native output decoding, actual WASAPI, physical controllers and OSC destinations, long real-time playback, and packaged execution before relying on the release in a live show.
+
+- Editor follow-up: open the slot's **Editor** and the player's **Audio editor**, check the compact default size and resize to its minimum. In all four languages verify the three equal dark mode buttons, scrolling, marker selection and visibility of the waveform. In Volume automation check the 0/25/50/75/100% scale, point labels and exact gain/time when hovering or dragging, including both endpoints. Clicking the scale itself must not create points. Press **+ Marker** in the player with a ready, stopped, paused and playing track: exactly one marker should be added at the current position without opening the editor or changing an already-open editor's mode. Check loading/lock protection and a full marker list.
+
+## Version 1.6 editor / audit regression
+
+- From an empty envelope confirm 0:00 and source-end points at 100%; drag a boundary vertically, add/remove an interior point and apply. Reopen; compare a legacy envelope before/after without editing.
+- Zoom from 1× to 32× with buttons and Ctrl+wheel, pan to both ends, return to 1×. Verify markers, trim/loop overlays, playhead and gain coordinates correspond to the same source time, with no change to playback position.
+- Ctrl/Shift-select markers in the list; apply MIDI/OSC and package assignments, verify other fields are unchanged; clear triggers; delete a batch. Test rejected deletion including a protected loop/trim endpoint, stale revision, SHOW LOCK and a large batch.
+- While holding an ordinary protected cue, move the manual or mapped MIDI current-track fader; the cue must still start at the expected hold interval.
+- Repeat on the real performance PC at 100/125/150% DPI, with actual WASAPI, MIDI/OSC recipients and a large show. Test long audio and verify import time and visual precision.
+
+## Version 1.6 crash regression (21 December 2026)
+
+- In a stopped audio slot, open the Volume automation tab and add, move, remove, reset and apply points repeatedly. Test endpoints, dense envelopes of 64 points, zoom/pan, mouse capture loss, right click during a drag, and changing tabs or closing the editor. No source audio must be modified; existing automation remains draft until Apply.
+- `StagePad.Tests` exercises stale and missing heartbeat, recovery after a long supervisor observation gap, and paired device/render stall. A genuinely stalled child is still recovered; after one stale observation wait for continuous evidence instead of killing immediately.
+- `StagePad.IntegrationTests` injects 12 accept IO failures into a real named-pipe listener, then checks real client replies and cancellation. The native roundtrip requires Windows named-pipe permission. Only in a restricted environment that explicitly denies client access, set `STAGEPAD_TEST_RESTRICTED_IPC=1` to report the roundtrip as SKIP; default test behavior requires it. Do not use this flag for normal CI or native acceptance.
+- Native WPF check covers point operations while zoomed, reset during drag, protected endpoint time, repeated rendering of dense 64-point curves, and other editor layouts. Repeat actual pointer operations on the target PC with the user's file.
+- Watch for new `ipc-listen`, `ui-poll`, `envelope-render` and `watchdog` diagnostics (heartbeat age and consecutive observation duration). On the performance PC, verify sustained editing and audio output, MIDI/OSC and genuine isolated watchdog recovery.

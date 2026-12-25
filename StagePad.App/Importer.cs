@@ -77,7 +77,7 @@ internal static class Importer
                 pcm.Flush(true);
                 Log.Warn("pcm-peak", $"Peak {peak:R}; applied constant gain {1 / peak:R}");
             }
-            File.WriteAllText(cache + ".wave", JsonSerializer.Serialize(new CacheInfo(total, peak, WavePeaks.Build(cache))));
+            File.WriteAllText(cache + ".wave", JsonSerializer.Serialize(new CacheInfo(total, peak, WavePeaks.Build(cache,WavePeaks.EditorBins))));
         }
         finally { decoder?.Dispose(); }
     }
@@ -107,11 +107,11 @@ internal static class Importer
             ct.ThrowIfCancellationRequested();
             long frames = total / 2;
             string metadata = cache + ".wave";
-            if (!File.Exists(metadata) || new FileInfo(metadata).Length > 65536)
+            if (!File.Exists(metadata) || new FileInfo(metadata).Length > 512*1024)
                 throw new InvalidDataException("Cache PCM non valida.");
             var infoPcm = JsonSerializer.Deserialize<CacheInfo>(File.ReadAllText(metadata));
             if (infoPcm is null || infoPcm.Samples != total || infoPcm.Peaks is null ||
-                infoPcm.Peaks.Length != Math.Min(1024L, frames) || infoPcm.Peaks.Any(p => !float.IsFinite(p) || p < 0 || p > 1))
+                infoPcm.Peaks.Length != Math.Min((long)WavePeaks.EditorBins, frames) || infoPcm.Peaks.Any(p => !float.IsFinite(p) || p < 0 || p > 1))
                 throw new InvalidDataException("Cache PCM non valida.");
             float[] peaks = infoPcm.Peaks;
             IAudioSource? source = null;

@@ -8,6 +8,10 @@ public sealed record AudioMarker
     public double Seconds {get;init;}
     public string Label {get;init;}="Marker";
     public string Color {get;init;}="#75E2C1";
+    private string[] packageIds=[];
+    public string[] CommandPackageIds {get=>packageIds;init=>packageIds=value is {Length:0}?Array.Empty<string>():value;}
+    public bool Equals(AudioMarker? other)=>other!=null && Id==other.Id && Seconds==other.Seconds && Label==other.Label && Color==other.Color && MidiTrigger==other.MidiTrigger && Equals(OscTrigger,other.OscTrigger) && (ReferenceEquals(packageIds,other.packageIds) || packageIds!=null && other.packageIds!=null && packageIds.SequenceEqual(other.packageIds));
+    public override int GetHashCode(){var hash=new HashCode();hash.Add(Id);hash.Add(Seconds);hash.Add(Label);hash.Add(Color);hash.Add(MidiTrigger);hash.Add(OscTrigger);if(packageIds!=null)foreach(var id in packageIds)hash.Add(id);return hash.ToHashCode();}
     public MidiSettings? MidiTrigger {get;init;}
     public OscCommand? OscTrigger {get;init;}
 }
@@ -24,7 +28,7 @@ public static class AudioMarkers
             if(a.Id!=b.Id || a.Seconds!=b.Seconds || a.Label!=b.Label || a.Color!=b.Color)return false;
             if(!displayOnly)
             {
-                if(a.MidiTrigger!=b.MidiTrigger)return false;
+                if(a.MidiTrigger!=b.MidiTrigger || !a.CommandPackageIds.SequenceEqual(b.CommandPackageIds))return false;
                 var x=a.OscTrigger;var y=b.OscTrigger;
                 if(x!=null && y!=null){if(x.UseShowDestination!=y.UseShowDestination || x.Host!=y.Host || x.Port!=y.Port || x.Address!=y.Address || x.DelayMs!=y.DelayMs || !x.Arguments.SequenceEqual(y.Arguments))return false;}
                 else if(x!=y)return false;
@@ -42,7 +46,7 @@ public static class AudioMarkers
             if(m==null || !Guid.TryParseExact(m.Id,"N",out _) || !ids.Add(m.Id) || !double.IsFinite(m.Seconds) || m.Seconds<0 || m.Seconds>31536000 ||
                 string.IsNullOrWhiteSpace(m.Label) || m.Label.Length>64 || m.Label.Any(char.IsControl) || !Regex.IsMatch(m.Color??"","^#[0-9A-Fa-f]{6}$"))
                 throw new InvalidDataException("Marker non valido: posizione, etichetta o colore.");
-            if(m.MidiTrigger!=null)
+            CommandPackages.ValidateReferences(m.CommandPackageIds);if(m.MidiTrigger!=null)
             {
                 Projects.ValidateMidi(m.MidiTrigger);
                 if(m.MidiTrigger.DelayMs!=0 || m.MidiTrigger.Behavior!=NoteBehavior.Pulse)throw new InvalidDataException("I trigger marker MIDI sono immediati e le note usano Note Off automatico.");
@@ -73,6 +77,17 @@ public static class AudioMarkers
         }
         if(marker!=null && operation is "marker-add" or "marker-edit")Validate([marker],duration);
         Validate(next);return next.OrderBy(m=>m.Seconds).ThenBy(m=>m.Id,StringComparer.Ordinal).ToArray();
+    }
+    // A batch is validated in its entirety, then committed once by the coordinator.
+    public static AudioMarker[] BulkChange(AudioMarker[] current,string[]? ids,AudioMarker? template,bool delete,double duration)
+    {
+        Validate(current);
+        if(ids==null || ids.Length<2 || ids.Length>Maximum || ids.Distinct(StringComparer.Ordinal).Count()!=ids.Length || ids.Any(id=>!current.Any(m=>m.Id==id)))
+            throw new InvalidDataException("Selezione marker non valida o non aggiornata.");
+        if(!delete && template==null)throw new InvalidDataException("Trigger marker mancanti.");
+        var selected=ids.ToHashSet(StringComparer.Ordinal);
+        var result=delete?current.Where(m=>!selected.Contains(m.Id)).ToArray():current.Select(m=>selected.Contains(m.Id)?m with{MidiTrigger=template!.MidiTrigger,OscTrigger=template.OscTrigger,CommandPackageIds=template.CommandPackageIds}:m).ToArray();
+        Validate(result,duration);return result.OrderBy(m=>m.Seconds).ThenBy(m=>m.Id,StringComparer.Ordinal).ToArray();
     }
     public static string Format(double seconds)
     {

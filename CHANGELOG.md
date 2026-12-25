@@ -2,6 +2,11 @@
 
 Includes public releases and development builds. Version numbers before 1.1 retain their original format; some early build dates are unavailable.
 
+## [1.6 - Stable release: command packages and audio editor](docs/releases/v1.6.md)
+
+- Shared MIDI/OSC command packages for pads and markers, fixed volume presets, and non-destructive audio editor.
+- Source-time trim and gain automation; waveform/marker refresh after changing pads. Show schema 6.
+
 ## [1.5 - Persistent playing waveform](docs/releases/v1.5.md)
 
 - MIDI/OSC-only pad activations retain or restore the currently playing audio in the Player; command feedback and automatic pad scrolling remain independent.

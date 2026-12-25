@@ -2,11 +2,13 @@ using System.Runtime.InteropServices;
 namespace StagePad.Core;
 public static class WavePeaks
 {
+    public const int EditorBins=16384;
     // Offline PCM analysis only. Never invoked on a render or UI thread.
     public static float[] Build(string pcm, int bins = 1024)
     {
         if(bins is <1 or >16384)throw new ArgumentOutOfRangeException(nameof(bins));
         using var input = File.OpenRead(pcm);
+        if(input.Length%8!=0)throw new InvalidDataException("Cache PCM non valida.");
         long frames = input.Length / 8;
         if (frames == 0) return [];
         bins=(int)Math.Min(bins,frames);

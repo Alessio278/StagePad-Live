@@ -5,7 +5,7 @@ using StagePad.Core;
 
 namespace StagePad.App;
 public sealed record Request(string Op, int Slot = 0, string? Path = null, float Value = 0, string? DeviceId = null, int Latency = 40,
-    SlotSettings? Settings = null, RoutingSettings? Routing = null, int Channel = 1, int Note = 0, bool Flag = false, long Epoch = 0, string? Origin = null, long Timestamp = 0, int Rows = 4, int Columns = 4, string? TargetPath = null, int Controller = -1, MidiCcBinding? MasterControl = null, MidiCcBinding? TrackControl = null, AudioMarker? Marker = null, string? MarkerId = null, int? SourceRevision = null, MarkerLoop? MarkerLoop = null, CommandDefaults? CommandDefaults=null, PadLedFrame? LedFrame=null, MarkerTrim? MarkerTrim=null);
+    SlotSettings? Settings = null, RoutingSettings? Routing = null, int Channel = 1, int Note = 0, bool Flag = false, long Epoch = 0, string? Origin = null, long Timestamp = 0, int Rows = 4, int Columns = 4, string? TargetPath = null, int Controller = -1, MidiCcBinding? MasterControl = null, MidiCcBinding? TrackControl = null, AudioMarker? Marker = null, string? MarkerId = null, int? SourceRevision = null, MarkerLoop? MarkerLoop = null, CommandDefaults? CommandDefaults=null, PadLedFrame? LedFrame=null, MarkerTrim? MarkerTrim=null,CommandPackage[]? CommandLibrary=null,VolumePoint[]? VolumeEnvelope=null,int? FadeInMs=null,int? FadeOutMs=null,string[]? MarkerIds=null);
 public sealed record DeviceInfo(string Id, string Name) { public override string ToString()=>Name; }
 public sealed record MidiPortState(string Instance, string Status, string? Error, string? Selected, DeviceInfo[] Devices, long Heartbeat, string LastMessage = "", long Messages = 0, bool LoggingUnavailable = false, int ActiveNotes=0, int PendingCommands=0,string? FeedbackStatus=null);
 public sealed record SlotInfo(int Index, string Name, string State, double Position, double Duration, float Volume, long Underruns, string? Error, bool Loading, int Revision = 0, bool Seeking=false, long LoopPass=0, bool LoopPreparing=false,long TriggerCount=0,long TriggeredAt=0,bool TriggerOk=true,double HoldProgress=0,bool IsPressed=false);
@@ -19,6 +19,7 @@ internal static class Wire
     private const int Limit = 2 * 1024 * 1024;
 #if STAGEPAD_TESTS
     internal static Func<string, Request, Task<Reply>>? TestRoute;
+    internal static Func<NamedPipeServerStream,CancellationToken,Task>? TestWaitForConnection;
 #endif
     public static async Task Write<T>(Stream stream, T value, CancellationToken ct)
     {
@@ -57,7 +58,7 @@ internal static class Wire
     }
     public static async Task Serve(string name, Func<Request, Task<Reply>> handle, CancellationToken ct)
     {
-        var clients = new SemaphoreSlim(8);
+        var clients = new SemaphoreSlim(8);long nextAcceptLog=0;
         while (!ct.IsCancellationRequested)
         {
             await clients.WaitAsync(ct);
@@ -66,6 +67,10 @@ internal static class Wire
             {
                 server = new NamedPipeServerStream(name, PipeDirection.InOut, 8, PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+#if STAGEPAD_TESTS
+                if(TestWaitForConnection is {} testWait)await testWait(server,ct);
+                else
+#endif
                 await server.WaitForConnectionAsync(ct);
                 var connected = server;
                 _ = Task.Run(async () =>
@@ -89,6 +94,14 @@ internal static class Wire
                         finally { clients.Release(); }
                     }
                 }, CancellationToken.None);
+            }
+            catch(IOException ex)
+            {
+                // A client may disconnect between connecting and server acceptance.
+                // Recreate the listener, not the audio/UI process. No leaked permit.
+                server?.Dispose();clients.Release();if(ct.IsCancellationRequested)break;
+                long now=Environment.TickCount64;if(now>=nextAcceptLog){nextAcceptLog=now+5000;Log.Warn("ipc-listen",$"Listener {name}: {ex.Message}; nuovo tentativo.");}
+                await Task.Delay(150,ct);
             }
             catch { server?.Dispose(); clients.Release(); throw; }
         }

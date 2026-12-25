@@ -41,7 +41,7 @@ internal sealed partial class MainWindow
         Select(slot);
         if (last?.ShowLocked == true) { Warn("SHOW LOCK: impostazioni bloccate."); return; }
         if (last?.Project == null) return;
-        var editor = new SlotEditor(slot, last.Project.Slots[slot], settings => SendReply(new("settings", slot, Settings: settings)),SendReply,last.Project.CommandDefaults) { Owner = this };
+        var editor = new SlotEditor(slot, last.Project.Slots[slot], settings => SendReply(new("settings", slot, Settings: settings)),SendReply,last.Project.CommandDefaults,last.Project.CommandLibrary) { Owner = this };
         SlotEditorPosition.Attach(editor,liveView?liveCards[slot]:cards[slot]);
         editor.Show();
     }
@@ -153,7 +153,7 @@ internal sealed partial class MainWindow
             var present=last;
             bool currentSource=present!=null && (uint)current<present.Slots.Length && new WaveformIdentity(present.Instance,current,present.Slots[current].Revision)==key && !present.Slots[current].Loading;
             if(currentSource && WaveformIdentity.Accepts(key,reply.Ok,reply.WaveInstance,reply.WaveSlot,reply.WaveRevision,reply.WaveReady,reply.Peaks))
-            {waveform.SetPeaks(reply.Peaks!);waveLoaded=key;}
+            {waveform.SetPeaks(reply.Peaks!);waveform.SetMarkers(present!.Project?.Slots[key.Slot].Markers??[],present.Slots[key.Slot].Duration);waveform.SetRegions(present.Project?.Slots[key.Slot],present.Slots[key.Slot].Duration);waveLoaded=key;}
             else waveRetryAfter=Environment.TickCount64+350;
         }
         catch(Exception ex){waveRetryAfter=Environment.TickCount64+1000;Log.Warn("wave-ui",ex.Message);}

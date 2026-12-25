@@ -318,11 +318,26 @@ internal sealed class AudioCoordinator : IDisposable
     }
     private bool Busy(int? slot = null) => slot is int i ? mixer.AppliedTicket<pendingStartTickets[i] || mixer.View(i).State is VoiceState.Playing or VoiceState.Paused or VoiceState.Stopping : Enumerable.Range(0, project.SlotCount).Any(i => Busy(i));
     private void Changed()
-    { project=project with{Schema=5};projectRevision++;autoSaveDue=Environment.TickCount64+1500; recovery.Schedule(project,projectPath); }
+    { project=project with{Schema=6};projectRevision++;autoSaveDue=Environment.TickCount64+1500; recovery.Schedule(project,projectPath); }
     private void SetSlot(int i, SlotSettings settings)
-    { activationHolds[i].Clear();var slots = (SlotSettings[])project.Slots.Clone(); slots[i] = settings; var next = project with { Slots = slots }; Projects.Validate(next); project = next; Changed(); }
+    { var slots = (SlotSettings[])project.Slots.Clone(); slots[i] = settings; var next = project with { Slots = slots }; Projects.Validate(next); activationHolds[i].Clear();project = next; Changed(); }
+    private void SetSlotVolume(int i,float value)
+    {
+        // Callers already enforce finite [0,1] and fixed-volume policy. Volume has no cross-slot invariant.
+        if(project.Slots[i].Volume==value)return;
+        var slots=(SlotSettings[])project.Slots.Clone();slots[i]=slots[i] with{Volume=value};project=project with{Slots=slots};Changed();
+    }
     private Reply Execute(Request r)
     {
+        if(r.Op=="command-library")
+        {
+            if(locked || maintenance || readingProject || savingProject || Busy() || loading.Any(v=>v) || seeking.Any(v=>v) || oscOutput.Pending>0 || (midiOut?.PendingCommands??0)>0 || (midiOut?.ActiveNotes??0)>0 || heldNotes.Count>0 || uiHeld.Count>0 || r.Origin!=instance || r.Epoch!=projectRevision || r.CommandLibrary==null)return new(false,"Show occupato o modificato. Riapri la libreria pacchetti.");
+            var next=project with{CommandLibrary=r.CommandLibrary,Schema=6};CommandPackages.ValidateLibrary(next.CommandLibrary);
+            next=next with{Slots=next.Slots.Select(s=>CommandPackages.Normalize(next.CommandLibrary,s)).ToArray()};Projects.Validate(next);
+            if(mixer.CommandCapacityRemaining<project.SlotCount)return new(false,"Coda audio piena.");
+            for(int markerSlotIndex=0;markerSlotIndex<project.SlotCount;markerSlotIndex++){var reply=UpdateMarkerPlan(markerSlotIndex,next.Slots[markerSlotIndex].Markers,true);if(!reply.Ok)return reply;}
+            project=next;Changed();return new(true);
+        }
         if(r.Op=="default-slot-volume")
         {
             if(locked || maintenance || readingProject || savingProject)return new(false,"SHOW LOCK o operazione sui progetti in corso.");
@@ -331,8 +346,8 @@ internal sealed class AudioCoordinator : IDisposable
             {
                 if(Busy() || loading.Any(v=>v) || seeking.Any(v=>v))return new(false,"Ferma le tracce prima di applicare il volume a tutti gli slot.");
                 if(mixer.CommandCapacityRemaining-project.SlotCount<0)return new(false,"Coda audio piena.");
-                for(int slot=0;slot<project.SlotCount;slot++)if(!Posted(new(AudioOp.Volume,slot,r.Value)).Ok)return new(false,"Coda audio piena.");
-                project=project with{Slots=project.Slots.Select(s=>s with{Volume=r.Value}).ToArray()};trackPickup.Reset();
+                for(int slot=0;slot<project.SlotCount;slot++)if(project.Slots[slot].FixedVolume==null && !Posted(new(AudioOp.Volume,slot,r.Value)).Ok)return new(false,"Coda audio piena.");
+                project=project with{Slots=project.Slots.Select(s=>s.FixedVolume==null?s with{Volume=r.Value}:s).ToArray()};trackPickup.Reset();
             }
             project=project with{DefaultSlotVolume=r.Value};Changed();return new(true);
         }
@@ -427,7 +442,7 @@ internal sealed class AudioCoordinator : IDisposable
             { generation[index]++;seekSerial[index]++;Install(index,null); }
             for(int index=previous;index<count;index++)
             {
-                ConfigureVoice(index);Posted(new(AudioOp.Volume,index,project.Slots[index].Volume));
+                ConfigureVoice(index);Posted(new(AudioOp.Volume,index,project.Slots[index].FixedVolume??project.Slots[index].Volume));
                 if(project.Slots[index].File is {} file)StartImport(index,file);
             }
             Changed();return new(true);
@@ -448,7 +463,7 @@ internal sealed class AudioCoordinator : IDisposable
         if (r.Op == "test-midi")
         {
             if ((uint)r.Slot >= project.SlotCount) return new(false, "Slot non valido.");
-            return outputLink.Post(new("send", r.Slot, Settings: project.Slots[r.Slot] with { MidiCommands=SlotActions.MidiList(project.Slots[r.Slot]).Select(m=>m with {Behavior=NoteBehavior.Pulse}).ToArray() })) ? new(true) : new(false, outputLink.Alert);
+            return outputLink.Post(new("send", r.Slot, Settings: project.Slots[r.Slot] with { MidiCommands=SlotActions.MidiList(CommandPackages.ResolveSlot(project.CommandLibrary,project.Slots[r.Slot])).Select(m=>m with {Behavior=NoteBehavior.Pulse}).ToArray() })) ? new(true) : new(false, outputLink.Alert);
         }
         if (r.Op == "master")
         {
@@ -460,23 +475,32 @@ internal sealed class AudioCoordinator : IDisposable
         int i = r.Slot; var settings = project.Slots[i];
         switch (r.Op)
         {
-            case "marker-add":case "marker-edit":case "marker-delete":
+            case "marker-add":case "marker-edit":case "marker-delete":case "marker-bulk-delete":case "marker-bulk-triggers":
                 if(locked || readingProject)return new(false,"SHOW LOCK: modifiche ai marker bloccate.");
                 if(r.Origin!=instance || r.SourceRevision!=generation[i])return new(false,"La traccia è cambiata. Riapri la gestione marker.");
                 if(loading[i] || sources[i]==null || errors[i]!=null)return new(false,"Attendi che la traccia sia pronta.");
-                if(settings.MarkerLoop is {Enabled:true} loop && r.Op!="marker-add" && (r.MarkerId==loop.StartId || r.MarkerId==loop.EndId) && (r.Op=="marker-delete" || r.Marker?.Seconds!=settings.Markers.First(m=>m.Id==r.MarkerId).Seconds))return new(false,"Rimuovi il loop prima di spostare o eliminare i marker di inizio/fine.");
-                if(settings.MarkerTrim is {} trim && r.Op!="marker-add" && (r.MarkerId==trim.StartId || r.MarkerId==trim.EndId) && (r.Op=="marker-delete" || r.Marker?.Seconds!=settings.Markers.First(m=>m.Id==r.MarkerId).Seconds))return new(false,"Ripristina la traccia intera prima di spostare o eliminare i marker di taglio.");
-                var updated=AudioMarkers.Change(settings.Markers,r.Op,r.Marker,r.MarkerId,sources[i]!.Frames/(double)Mixer.Rate);
+                bool batch=r.Op is "marker-bulk-delete" or "marker-bulk-triggers";
+                bool RemovesOrMoves(string? id)=>id!=null && (r.Op=="marker-bulk-delete" && (r.MarkerIds??[]).Contains(id) || r.MarkerId==id && (r.Op=="marker-delete" || r.Op=="marker-edit" && r.Marker?.Seconds!=settings.Markers.FirstOrDefault(m=>m.Id==id)?.Seconds));
+                if(settings.MarkerLoop is {Enabled:true} loop && (RemovesOrMoves(loop.StartId) || RemovesOrMoves(loop.EndId)))return new(false,"Rimuovi il loop prima di spostare o eliminare i marker di inizio/fine.");
+                if(settings.MarkerTrim is {} trim && (RemovesOrMoves(trim.StartId) || RemovesOrMoves(trim.EndId)))return new(false,"Ripristina la traccia intera prima di spostare o eliminare i marker di taglio.");
+                double markerDuration=sources[i]!.Frames/(double)Mixer.Rate;
+                var updated=batch?AudioMarkers.BulkChange(settings.Markers,r.MarkerIds,r.Marker,r.Op=="marker-bulk-delete",markerDuration):AudioMarkers.Change(settings.Markers,r.Op,r.Marker,r.MarkerId,markerDuration);
                 var retainedLoop=settings.MarkerLoop;
                 if(retainedLoop!=null && (!updated.Any(m=>m.Id==retainedLoop.StartId) || !updated.Any(m=>m.Id==retainedLoop.EndId)))retainedLoop=null;
                 if(retainedLoop!=null){try{MarkerLoops.Validate(retainedLoop,updated);}catch(InvalidDataException){retainedLoop=null;}}
-                var markerSettings=settings with{Markers=updated,MarkerLoop=retainedLoop};Projects.ValidateSlot(markerSettings);
+                var markerSettings=settings with{Markers=updated,MarkerLoop=retainedLoop};Projects.ValidateSlot(markerSettings);foreach(var marker in updated)CommandPackages.Resolve(project.CommandLibrary,marker.CommandPackageIds);
                 var markerReply=UpdateMarkerPlan(i,updated);if(!markerReply.Ok)return markerReply;
                 SetSlot(i,markerSettings);return new(true);
+            case "audio-fades":case "audio-envelope":
+                if(locked || maintenance || readingProject || savingProject || Busy(i) || loading[i] || seeking[i] || sources[i]==null || r.Origin!=instance || r.SourceRevision!=generation[i])return new(false,"Ferma la traccia e riapri Editor audio.");
+                if(mixer.CommandCapacityRemaining<1)return new(false,"Coda audio piena.");
+                var audioEdit=r.Op=="audio-fades"?settings with{FadeInMs=r.FadeInMs??settings.FadeInMs,FadeOutMs=r.FadeOutMs??settings.FadeOutMs}:settings with{VolumeEnvelope=r.VolumeEnvelope??throw new InvalidDataException("Inviluppo mancante.")};
+                VolumeEnvelope.Validate(audioEdit.VolumeEnvelope,sources[i]!.Frames/(double)Mixer.Rate);Projects.ValidateSlot(audioEdit);SetSlot(i,audioEdit);return ConfigureVoice(i);
             case "settings":
                 if (r.Settings == null) return new(false, "Parametri mancanti.");
                 if (Busy(i) || loading[i] || seeking[i]) return new(false, "Ferma lo slot prima di modificarlo.");
-                var proposed=r.Settings with {File=settings.File,Volume=settings.Volume,Markers=settings.Markers,MarkerLoop=settings.MarkerLoop,MarkerTrim=settings.MarkerTrim};
+                if(mixer.CommandCapacityRemaining<1)return new(false,"Coda audio piena.");
+                var proposed=CommandPackages.Normalize(project.CommandLibrary,r.Settings) with {File=settings.File,Volume=r.Settings.FixedVolume??(settings.FixedVolume.HasValue?mixer.View(i).Volume:settings.Volume),Markers=settings.Markers,MarkerLoop=settings.MarkerLoop,MarkerTrim=settings.MarkerTrim,VolumeEnvelope=settings.VolumeEnvelope};
                 if(proposed.Name!=settings.Name && !string.IsNullOrWhiteSpace(proposed.Name) && proposed.Name!=$"Slot {i+1}")proposed=proposed with{AutoName=false};
                 proposed=SlotTitles.Normalize(proposed,i);
                 SetSlot(i, proposed); return ConfigureVoice(i);
@@ -485,11 +509,11 @@ internal sealed class AudioCoordinator : IDisposable
                 if (string.IsNullOrWhiteSpace(r.Path)) return new(false, "Seleziona un file.");
                 if (loading[i] || seeking[i] || Busy(i)) return new(false, "Ferma lo slot e attendi il caricamento.");
                 string path = System.IO.Path.GetFullPath(r.Path);
-                SetSlot(i, SlotTitles.Normalize(settings,i) with { File = path,Action=settings.Action==SlotAction.Marker?SlotAction.Audio:SlotActions.From(true,SlotActions.Midi(settings.Action),SlotActions.Osc(settings.Action)),EmergencyHold=settings.Action==SlotAction.Marker?false:settings.EmergencyHold,Markers=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.Markers:[],MarkerLoop=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.MarkerLoop:null,MarkerTrim=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.MarkerTrim:null });
-                StartImport(i, path); return new(true);
+                SetSlot(i, SlotTitles.Normalize(settings,i) with { File = path,Action=settings.Action==SlotAction.Marker?SlotAction.Audio:SlotActions.From(true,SlotActions.Midi(settings.Action),SlotActions.Osc(settings.Action)),EmergencyHold=settings.Action==SlotAction.Marker?false:settings.EmergencyHold,Markers=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.Markers:[],MarkerLoop=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.MarkerLoop:null,MarkerTrim=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.MarkerTrim:null,VolumeEnvelope=string.Equals(settings.File,path,StringComparison.OrdinalIgnoreCase)?settings.VolumeEnvelope:[] });
+                ConfigureVoice(i);StartImport(i, path); return new(true);
             case "clear":
                 if (loading[i] || seeking[i] || Busy(i)) return new(false, "Ferma lo slot e attendi il caricamento.");
-                generation[i]++; var cleared = Install(i, null); if (cleared.Ok) SetSlot(i, settings with { File = null,Markers=[],MarkerLoop=null,MarkerTrim=null }); return cleared;
+                generation[i]++; var cleared = Install(i, null); if (cleared.Ok) {SetSlot(i, settings with { File = null,Markers=[],MarkerLoop=null,MarkerTrim=null,VolumeEnvelope=[] });ConfigureVoice(i);} return cleared;
             case "play": if(settings.RequiresHold)return new(false,"Tieni premuto il pad per 3 secondi.");return Trigger(i);
             case "pad-down": uiHeld.Add(i);return PressSlot(i,"ui",r.Timestamp);
             case "pad-up":
@@ -501,7 +525,7 @@ internal sealed class AudioCoordinator : IDisposable
             case "stop": activationHolds[i].Clear();seekSerial[i]++;oscOutput.Cancel(i); outputLink.Post(new("cancel-slot", i)); return Posted(new(AudioOp.Stop, i));
             case "volume":
                 if (!float.IsFinite(r.Value) || r.Value is < 0 or > 1) return new(false, "Volume non valido.");
-                var volume = Posted(new(AudioOp.Volume, i, r.Value)); if (volume.Ok) SetSlot(i, settings with { Volume = r.Value }); return volume;
+                var volume = Posted(new(AudioOp.Volume, i, r.Value)); if (volume.Ok && settings.FixedVolume==null) SetSlotVolume(i,r.Value); return volume;
             default: return new(false, "Comando sconosciuto.");
         }
     }
@@ -571,9 +595,10 @@ internal sealed class AudioCoordinator : IDisposable
         }
         if(project.CurrentTrackControl.Matches(r.Channel,r.Controller) && CurrentPlaying() is >=0 and var current)
         {
+            if(project.Slots[current].FixedVolume!=null){trackPickup.Reset();return new(true);}
             if(trackPickup.Apply(project.CurrentTrackControl,(int)r.Value,project.Slots[current].Volume,current) is not float trackValue)return new(true);value=trackValue;
             if(value==project.Slots[current].Volume)return new(true);
-            var reply=Posted(new(AudioOp.Volume,current,value));if(reply.Ok)SetSlot(current,project.Slots[current] with{Volume=value});return reply;
+            var reply=Posted(new(AudioOp.Volume,current,value));if(reply.Ok)SetSlotVolume(current,value);return reply;
         }
         return new(true);
     }
@@ -581,7 +606,7 @@ internal sealed class AudioCoordinator : IDisposable
     {
         if (BlocksStart(i)) return new(true);
         seekSerial[i]++;lastTriggerTick=Environment.TickCount64;
-        var s = project.Slots[i]; Reply result = new(true);
+        var s = CommandPackages.ResolveSlot(project.CommandLibrary,project.Slots[i]); Reply result = new(true);
         if(s.Action==SlotAction.Marker)
         {
             int before=markerSlot>=0 && markerSlot<project.SlotCount?project.Slots[markerSlot].Markers.Length:0;
@@ -624,7 +649,7 @@ internal sealed class AudioCoordinator : IDisposable
         if(Busy(i) || loading[i] || seeking[i]){Fail("Ferma lo slot prima di applicare il taglio.");return;}
         if(sources[i] is not OwnedSource source || errors[i]!=null){Fail("Attendi che la traccia sia pronta.");return;}
         var settings=project.Slots[i];var trim=r.MarkerTrim;
-        if(trim is {StartId:null,EndId:null})trim=null;
+        if(trim is {StartId:null,EndId:null,StartSeconds:null,EndSeconds:null})trim=null;
         MarkerTrims.ValidateLoop(trim,settings.MarkerLoop,settings.Markers);
         var range=MarkerTrims.Frames(trim,settings.Markers,source.Frames/(double)Mixer.Rate);
         loading[i]=true;int stamp=generation[i],epoch=Volatile.Read(ref controlEpoch);
@@ -732,14 +757,14 @@ internal sealed class AudioCoordinator : IDisposable
         {
             generation[i]++;seekSerial[i]++;Install(i,null);
             if(i>=value.SlotCount)continue;
-            ConfigureVoice(i);Posted(new(AudioOp.Volume,i,value.Slots[i].Volume));
+            ConfigureVoice(i);Posted(new(AudioOp.Volume,i,value.Slots[i].FixedVolume??value.Slots[i].Volume));
             if(value.Slots[i].File is {} file)StartImport(i,file);
         }
         lastStarted=0;volumeLearn=null;masterPickup.Reset();trackPickup.Reset();Array.Clear(audioOrder);
         Changed();
     }
     private Reply ConfigureVoice(int i)
-    { var s = project.Slots[i]; return Posted(new(AudioOp.Configure, i, Mode: s.Mode, FadeInMs: s.FadeInMs, FadeOutMs: s.FadeOutMs)); }
+    { var s = project.Slots[i]; return Posted(new(AudioOp.Configure, i, Mode: s.Mode, FadeInMs: s.FadeInMs, FadeOutMs: s.FadeOutMs,FixedVolume:s.FixedVolume,GainPoints:VolumeEnvelope.Prepare(s.VolumeEnvelope))); }
     private void StartImport(int i, string path)
     {
         loading[i] = true; errors[i] = null; int stamp = ++generation[i];var markerSettings=project.Slots[i];
@@ -747,7 +772,7 @@ internal sealed class AudioCoordinator : IDisposable
         {
             IAudioSource? prepared = null;LoopRegion? preparedLoop=null;TrimRegion? preparedTrim=null; string? error = null; bool entered = false;
             try { await importLimit.WaitAsync(stop.Token); entered = true; prepared = Importer.Import(path, cache, budget, stop.Token);
-                if(prepared is OwnedSource trimmedSource){AudioMarkers.Validate(markerSettings.Markers,trimmedSource.Frames/(double)Mixer.Rate);var bounds=MarkerTrims.Frames(markerSettings.MarkerTrim,markerSettings.Markers,trimmedSource.Frames/(double)Mixer.Rate);if(markerSettings.MarkerTrim!=null)preparedTrim=new(bounds.Start,bounds.End,bounds.Start>0?trimmedSource.PrepareSeek(bounds.Start,stop.Token):null);}
+                if(prepared is OwnedSource trimmedSource){AudioMarkers.Validate(markerSettings.Markers,trimmedSource.Frames/(double)Mixer.Rate);VolumeEnvelope.Validate(markerSettings.VolumeEnvelope,trimmedSource.Frames/(double)Mixer.Rate);var bounds=MarkerTrims.Frames(markerSettings.MarkerTrim,markerSettings.Markers,trimmedSource.Frames/(double)Mixer.Rate);if(markerSettings.MarkerTrim!=null)preparedTrim=new(bounds.Start,bounds.End,bounds.Start>0?trimmedSource.PrepareSeek(bounds.Start,stop.Token):null);}
                 if(markerSettings.MarkerLoop is {Enabled:true} activeLoop && prepared is OwnedSource owned){var range=MarkerLoops.Frames(activeLoop,markerSettings.Markers,owned.Frames/(double)Mixer.Rate);preparedLoop=owned.PrepareLoop(range.Start,range.End,stop.Token);} }
             catch (Exception ex) { error = ex.Message; Log.Error("import", ex); }
             finally { if (entered) importLimit.Release(); }
@@ -785,6 +810,13 @@ internal sealed class AudioCoordinator : IDisposable
             int i=signal.Slot;
             if((uint)i>=project.SlotCount || signal.Epoch!=mixer.EventEpoch || signal.Version!=markerVersions[i] || signal.SignalEpoch!=signalEpochs[i] || now-signal.Tick>250 || loading[i] || seeking[i] || errors[i]!=null || sources[i]?.Error!=null || device.Error!=null)continue;
             int scope=MarkerTriggers.Scope(i,signal.Index);var marker=signal.Marker;
+            if(marker.CommandPackageIds.Length>0)
+            {
+                var commands=CommandPackages.Resolve(project.CommandLibrary,marker.CommandPackageIds);
+                if(commands.Midi.Length>0)outputLink.Post(new("send",scope,Settings:new(){MidiCommands=commands.Midi.Select(m=>project.CommandDefaults.Resolve(m) with{Behavior=NoteBehavior.Pulse}).ToArray()}));
+                if(commands.Osc.Length>0)oscOutput.Post(commands.Osc.Select(project.CommandDefaults.Resolve).ToArray(),scope);
+                continue;
+            }
             if(marker.MidiTrigger is {} midi)outputLink.Post(new("send",scope,Settings:new(){MidiCommands=[project.CommandDefaults.Resolve(midi)]}));
             if(marker.OscTrigger is {} osc)oscOutput.Post([project.CommandDefaults.Resolve(osc)],scope);
         }

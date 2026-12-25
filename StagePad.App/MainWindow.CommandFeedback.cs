@@ -35,7 +35,7 @@ internal sealed partial class MainWindow
                 states[i].Text=liveStates[i].Text=L.T(view.TriggerOk?"ATTIVATO":"ERRORE INVIO");
             if(settings.EmergencyPauseAll || !SlotActions.Audio(settings.Action) || settings.File==null && (SlotActions.Midi(settings.Action) || SlotActions.Osc(settings.Action)))
             {
-                string summary=$"MIDI { (SlotActions.Midi(settings.Action)?SlotActions.MidiList(settings).Length:0) } · OSC { (SlotActions.Osc(settings.Action)?settings.OscCommands.Length:0) }";
+                string summary=$"MIDI { (SlotActions.Midi(settings.Action)?(settings.CommandPackageIds.Length>0?last.Project.CommandLibrary.Where(p=>settings.CommandPackageIds.Contains(p.Id)).Sum(p=>p.Midi.Length):SlotActions.MidiList(settings).Length):0) } · OSC { (SlotActions.Osc(settings.Action)?(settings.CommandPackageIds.Length>0?last.Project.CommandLibrary.Where(p=>settings.CommandPackageIds.Contains(p.Id)).Sum(p=>p.Osc.Length):settings.OscCommands.Length):0) }";
                 times[i].Text=liveTimes[i].Text=settings.EmergencyPauseAll && !SlotActions.Midi(settings.Action) && !SlotActions.Osc(settings.Action)?L.T("PAUSA GLOBALE"):summary;
                 if(!recent && view.HoldProgress==0)states[i].Text=liveStates[i].Text=L.T(settings.EmergencyPauseAll?"PAUSA GLOBALE":SlotContent.Configured(settings)?"PRONTO":"VUOTO");
             }
@@ -57,7 +57,7 @@ internal sealed partial class MainWindow
         if(playerTitle!=null)Grid.SetColumnSpan(playerTitle,commandsOnly?2:1);
         if(commandsOnly && (!ReferenceEquals(selectedSettings,shownCommandSettings) || shownDestinations!=last.Project.CommandDefaults))
         {
-            shownCommandSettings=selectedSettings;shownDestinations=last.Project.CommandDefaults;selectedSettings=last.Project.CommandDefaults.Resolve(selectedSettings);
+            shownCommandSettings=selectedSettings;shownDestinations=last.Project.CommandDefaults;selectedSettings=last.Project.CommandDefaults.Resolve(CommandPackages.ResolveSlot(last.Project.CommandLibrary,selectedSettings));
             var rows=new System.Collections.Generic.List<string>();
             if(selectedSettings.Action==SlotAction.Marker)rows.Add(L.T("Inserisce un marker nella traccia selezionata in riproduzione, solo in Setup."));
             if(selectedSettings.EmergencyPauseAll)rows.Add(L.T("PAUSA GLOBALE"));

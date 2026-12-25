@@ -19,8 +19,11 @@ internal sealed class SlotEditor : Window
     private readonly CheckBox stopOthers = new() { Content = "Ferma gli altri slot audio all’avvio",ToolTip="Avvia subito questo pad e ferma le altre tracce con il fade-out impostato su ciascuna." };
     private readonly CheckBox emergencyHold=new(){Content="Tieni premuto 3 secondi per attivare",ToolTip="Rilascia prima di tre secondi per annullare. Via MIDI usa un pad momentaneo con Note Off."};
     private readonly StackPanel playback = new();
+    private readonly CheckBox fixedVolume=new(){Content="Volume fisso (ignora MIDI CC, ripristina al nuovo avvio)"};
     private TextBlock activationTitle = new(), pauseHint = new(), markerHint = new();
     private readonly CommandDefaults defaults;
+    private readonly CommandPackage[] packages;
+    private readonly PackagePicker packagePicker=new();
     private readonly TextBlock sequencePreview=new(){TextWrapping=TextWrapping.Wrap,Foreground=Brushes.MediumAquamarine};
     private readonly CheckBox emergency=new(){Content="Pausa globale",ToolTip="Mette in pausa tutte le tracce conservando le posizioni."},useMarker=new(){Content="+ Marker",ToolTip="+ Marker è esclusivo: inserisce marker nella traccia selezionata in riproduzione, solo in Setup."};
     private bool populating,changingActions;
@@ -32,9 +35,9 @@ internal sealed class SlotEditor : Window
     private StackPanel midiList=new(),oscList=new(),midiSection=new(),oscSection=new();
     private SlotSettings populated=new();
     private Button addMidiButton=new(),addOscButton=new();
-    public SlotEditor(int index, SlotSettings settings, Func<SlotSettings, Task<Reply>> apply,Func<Request,Task<Reply>>? test=null,CommandDefaults? defaults=null)
+    public SlotEditor(int index, SlotSettings settings, Func<SlotSettings, Task<Reply>> apply,Func<Request,Task<Reply>>? test=null,CommandDefaults? defaults=null,CommandPackage[]? packages=null)
     {
-        this.test=test;this.defaults=defaults??new();slotIndex=index;original = settings;selectedColor=settings.Color;
+        this.test=test;this.defaults=defaults??new();this.packages=packages??[];packagePicker.Changed+=Sections;slotIndex=index;original = settings;selectedColor=settings.Color;
         foreach(var box in new[]{useAudio,useMidi,useOsc,emergency,useMarker})
         {box.Checked+=(_,_)=>ActionChanged(box);box.Unchecked+=(_,_)=>Sections();}
         WindowAppearance.Apply(this);
@@ -98,6 +101,8 @@ internal sealed class SlotEditor : Window
         Heading("Riproduzione audio", playback);
         Choice("Play", settings.Mode, new Dictionary<PlayMode,string> { [PlayMode.OneShot]="Tocca e parte (ripremi: riparte)", [PlayMode.Hold]="Tieni premuto", [PlayMode.Protected]="Senza interruzione (solo STOP mouse)", [PlayMode.TogglePause]="Play / pausa / riprendi" }, playback);
         Text("Fade in ms", settings.FadeInMs, playback); Text("Fade out ms", settings.FadeOutMs, playback);
+        fixedVolume.IsChecked=settings.FixedVolume.HasValue;playback.Children.Add(fixedVolume);
+        Text("Volume fisso %",(settings.FixedVolume??settings.Volume)*100,playback);
         blockStarts.Content=new TextBlock { Text="Impedisci di avviare altri pad audio durante la riproduzione", TextWrapping=TextWrapping.Wrap };
         blockStarts.IsChecked=settings.BlockOtherStarts;
         stopOthers.IsChecked=settings.StopOthersOnStart;
@@ -106,6 +111,7 @@ internal sealed class SlotEditor : Window
         Heading("Mappatura controller - puoi anche usare LEARN nella griglia Setup");
         Text("Valore LED a riposo",settings.LedIdleValue);Text("Valore LED premuto",settings.LedActiveValue);
         Text("Canale Pad", settings.PadChannel); Text("Nota pad −1 = non associato", settings.PadNote);
+        Heading("Pacchetti comandi (assegnati dalla libreria)");packagePicker.Set(packages,settings.CommandPackageIds);fields.Children.Add(packagePicker);
         midiSection=new StackPanel();midiSection.Children.Add(midiList);
         addMidiButton=CommandForm.Button("Aggiungi comando MIDI",()=>{if(midiCommands.Count<16)AddMidi(defaults.Midi());});midiSection.Children.Add(addMidiButton);
         midiSection.Children.Insert(0,new TextBlock{Text="Comandi MIDI · massimo 16",Foreground=CommandForm.Accent,Margin=new Thickness(0,22,0,8)});fields.Children.Add(midiSection);
@@ -140,7 +146,9 @@ internal sealed class SlotEditor : Window
     }
     private void Sections()
     {
-        bool midi=useMidi.IsChecked==true,osc=useOsc.IsChecked==true;
+        bool assigned=packagePicker.Read().Length>0 && useMarker.IsChecked!=true;
+        packagePicker.Visibility=useMarker.IsChecked==true?Visibility.Collapsed:Visibility.Visible;useMidi.IsEnabled=useOsc.IsEnabled=!assigned;
+        bool midi=!assigned && useMidi.IsChecked==true,osc=!assigned && useOsc.IsChecked==true;
         midiSection.Visibility=duplicateMidi.Visibility=midi?Visibility.Visible:Visibility.Collapsed;
         oscSection.Visibility=duplicateOsc.Visibility=osc?Visibility.Visible:Visibility.Collapsed;
         previewSequence.Visibility=midi || osc?Visibility.Visible:Visibility.Collapsed;
@@ -220,15 +228,18 @@ internal sealed class SlotEditor : Window
     {
         var midi=useMidi.IsChecked==true?midiCommands.Select(e=>e.Read()).ToArray():populated.MidiCommands;
         var osc=useOsc.IsChecked==true?oscCommands.Select(e=>e.Read()).ToArray():populated.OscCommands;
-        return original with
+        var ids=useMarker.IsChecked==true?Array.Empty<string>():packagePicker.Read();
+        var next=original with
         {
             Name=string.IsNullOrWhiteSpace(texts["Nome"].Text)?$"Slot {slotIndex+1}":texts["Nome"].Text.Trim(),AutoName=string.IsNullOrWhiteSpace(texts["Nome"].Text),Color=selectedColor,EmergencyPauseAll=emergency.IsChecked==true,EmergencyHold=emergency.IsChecked==true && emergencyHold.IsChecked==true,
             HoldToStart=useMarker.IsChecked!=true && emergency.IsChecked!=true && emergencyHold.IsChecked==true,
             BlockOtherStarts=blockStarts.Visibility==Visibility.Visible && blockStarts.IsChecked==true,
             StopOthersOnStart=stopOthers.Visibility==Visibility.Visible && stopOthers.IsChecked==true,Action=useMarker.IsChecked==true?SlotAction.Marker:SlotActions.From(useAudio.IsChecked==true,useMidi.IsChecked==true,useOsc.IsChecked==true),Mode=Pick<PlayMode>("Play"),
+            FixedVolume=fixedVolume.IsChecked==true?float.Parse(texts["Volume fisso %"].Text,CultureInfo.InvariantCulture)/100:null,
             FadeInMs=N("Fade in ms"),FadeOutMs=N("Fade out ms"),PadChannel=N("Canale Pad"),PadNote=N("Nota pad −1 = non associato"),
             LedIdleValue=N("Valore LED a riposo"),LedActiveValue=N("Valore LED premuto"),
-            Midi=midi?.FirstOrDefault()??populated.Midi,MidiCommands=midi,OscCommands=osc
+            Midi=midi?.FirstOrDefault()??populated.Midi,MidiCommands=midi,OscCommands=osc,CommandPackageIds=ids
         };
+        return CommandPackages.Normalize(packages,next);
     }
 }

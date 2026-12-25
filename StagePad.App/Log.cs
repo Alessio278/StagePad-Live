@@ -4,7 +4,8 @@ using System.IO;
 namespace StagePad.App;
 internal static class Log
 {
-    private static readonly BlockingCollection<string> Queue = new(1024);
+    private sealed record Entry(string? Line,TaskCompletionSource? Barrier=null);
+    private static readonly BlockingCollection<Entry> Queue = new(1024);
     private static int started, unavailable;
     public static string Root => Environment.GetEnvironmentVariable("STAGEPAD_DATA_DIR") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StagePad");
     public static bool Unavailable => Volatile.Read(ref unavailable) != 0;
@@ -19,13 +20,22 @@ internal static class Log
     {
         // No caller on the audio callback. The queue is bounded; a full disk never blocks callers.
         string line = $"{DateTimeOffset.Now:O} [{area}] {message}";
-        Queue.TryAdd(line.Length > 12000 ? line[..12000] : line);
+        Queue.TryAdd(new(line.Length > 12000 ? line[..12000] : line));
+    }
+    // Only on fatal/terminating paths, never on an audio callback or routine UI update.
+    public static void Flush(int milliseconds)
+    {
+        if(Volatile.Read(ref started)==0)return;
+        var barrier=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try{if(Queue.TryAdd(new(null,barrier)))barrier.Task.Wait(milliseconds);}catch{}
     }
     private static void Run(string role)
     {
         string file = System.IO.Path.Combine(Root, "logs", $"{role}-{Environment.ProcessId}.log");
-        foreach (var line in Queue.GetConsumingEnumerable())
+        foreach (var entry in Queue.GetConsumingEnumerable())
         {
+            if(entry.Barrier!=null){entry.Barrier.TrySetResult();continue;}
+            string line=entry.Line!;
             try
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);

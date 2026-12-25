@@ -52,6 +52,9 @@ public sealed record SlotSettings
     public MarkerTrim? MarkerTrim {get;init;}
     public string? File { get; init; }
     public float Volume { get; init; } = 1;
+    public float? FixedVolume {get;init;}
+    public VolumePoint[] VolumeEnvelope {get;init;}=[];
+    public string[] CommandPackageIds {get;init;}=[];
     public PlayMode Mode { get; init; }
     public SlotAction Action { get; init; }
     public int PadChannel { get; init; } = 1;
@@ -74,7 +77,8 @@ public sealed record RoutingSettings
 public sealed record GridLayout(int Rows=4,int Columns=4);
 public sealed record ProjectDocument
 {
-    public int Schema { get; init; } = 5;
+    public int Schema { get; init; } = 6;
+    public CommandPackage[] CommandLibrary {get;init;}=[];
     public int SlotCount { get; init; } = 16;
     public GridLayout Grid { get; init; } = new();
     public GridLayout SetupGrid { get; init; } = new();
@@ -102,7 +106,7 @@ public static partial class Projects
     public static ProjectDocument MaterializeDestinations(ProjectDocument project)
     {
         var defaults=project.CommandDefaults;
-        return project with{Slots=project.Slots.Select(s=>s with{
+        return project with{CommandLibrary=project.CommandLibrary.Select(p=>p with{Midi=p.Midi.Select(defaults.Resolve).ToArray(),Osc=p.Osc.Select(defaults.Resolve).ToArray()}).ToArray(),Slots=project.Slots.Select(s=>s with{
             Midi=defaults.Resolve(s.Midi),
             MidiCommands=s.MidiCommands?.Select(defaults.Resolve).ToArray(),
             OscCommands=s.OscCommands.Select(defaults.Resolve).ToArray(),
@@ -136,9 +140,9 @@ public static partial class Projects
     public static void Validate(ProjectDocument p)
     {
         if(p.CommandDefaults==null)throw new InvalidDataException("Destinazioni non valide.");
-        p.CommandDefaults.Validate();
+        p.CommandDefaults.Validate();CommandPackages.ValidateLibrary(p.CommandLibrary);
         if(p.Routing?.PadFeedbackOutput is {} selectedLed && string.IsNullOrWhiteSpace(selectedLed) || (p.Routing?.PadFeedbackOutput?.Length??0)>512 || p.Routing?.PadFeedbackOutput is {} led && led==p.Routing.MidiOutput)throw new InvalidDataException("La porta LED deve essere separata dalla porta MIDI dei comandi.");
-        if (p.Schema is not (1 or 2 or 3 or 4 or 5) || p.Slots is not { Length: >=1 and <=MaxSlots } || p.SlotCount is <1 or >MaxSlots || p.SlotCount>p.Slots.Length || p.Routing == null) throw new InvalidDataException("Progetto non valido: schema 1/2/3/4/5 e da 1 a 100 slot richiesti.");
+        if (p.Schema is not (1 or 2 or 3 or 4 or 5 or 6) || p.Slots is not { Length: >=1 and <=MaxSlots } || p.SlotCount is <1 or >MaxSlots || p.SlotCount>p.Slots.Length || p.Routing == null) throw new InvalidDataException("Progetto non valido: schema 1/2/3/4/5/6 e da 1 a 100 slot richiesti.");
         if (string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 100 || !float.IsFinite(p.Master) || p.Master is < 0 or > 1 || !float.IsFinite(p.DefaultSlotVolume) || p.DefaultSlotVolume is <0 or >1 || p.MemoryMiB is < 128 or > 4096) throw new InvalidDataException("Nome, master o budget RAM non validi.");
         if ((p.Routing.AudioDevice?.Length ?? 0) > 512 || (p.Routing.MidiInput?.Length ?? 0) > 512 || (p.Routing.MidiOutput?.Length ?? 0) > 512) throw new InvalidDataException("Identificatore dispositivo troppo lungo.");
         if (p.Routing.BufferMs is not (20 or 40 or 80)) throw new InvalidDataException("Buffer audio non valido.");
@@ -150,6 +154,8 @@ public static partial class Projects
         foreach (var s in p.Slots)
         {
             ValidateSlot(s);
+            if(s.CommandPackageIds.Length>0){var effective=CommandPackages.ResolveSlot(p.CommandLibrary,s);ValidateSlot(effective);if(effective.Action!=s.Action)throw new InvalidDataException("Azione slot non coerente con i pacchetti.");}
+            foreach(var marker in s.Markers)CommandPackages.Resolve(p.CommandLibrary,marker.CommandPackageIds);
             if(p.MarkerCapture is {} reserved && s.PadNote==reserved.Note && s.PadChannel==reserved.Channel)throw new InvalidDataException("Il tasto marker è già assegnato a uno slot. Scegli un tasto libero.");
             if (s.PadNote >= 0 && !mapped.Add((s.PadChannel - 1) * 128 + s.PadNote)) throw new InvalidDataException("Due slot sono associati alla stessa nota/canale del pad.");
         }
@@ -158,9 +164,10 @@ public static partial class Projects
     {
         if (s == null || s.Midi == null || s.Name is null || (s.AutoName==false && string.IsNullOrWhiteSpace(s.Name)) || s.Name.Length > 100 || !ColorPattern().IsMatch(s.Color ?? "")) throw new InvalidDataException("Nome o colore slot non valido (#RRGGBB).");
         if ((s.File?.Length ?? 0) > 1024) throw new InvalidDataException("Percorso audio troppo lungo (massimo 1024 caratteri).");
-        if (!Enum.IsDefined(s.Mode) || !Enum.IsDefined(s.Action) || !float.IsFinite(s.Volume) || s.Volume is < 0 or > 1 || s.PadChannel is < 1 or > 16 || s.PadNote is < -1 or > 127 || s.FadeInMs is < 0 or > 30000 || s.FadeOutMs is < 0 or > 30000) throw new InvalidDataException("Parametri audio/mappatura non validi.");
+        if (!Enum.IsDefined(s.Mode) || !Enum.IsDefined(s.Action) || !float.IsFinite(s.Volume) || s.Volume is < 0 or > 1 || (s.FixedVolume is float preset && (!float.IsFinite(preset) || preset is <0 or >1)) || s.PadChannel is < 1 or > 16 || s.PadNote is < -1 or > 127 || s.FadeInMs is < 0 or > 30000 || s.FadeOutMs is < 0 or > 30000) throw new InvalidDataException("Parametri audio/mappatura non validi.");
         if(s.LedIdleValue is <0 or >127 || s.LedActiveValue is <0 or >127)throw new InvalidDataException("Valori LED da 0 a 127.");
         if(s.Action==SlotAction.Marker && (s.EmergencyPauseAll || s.EmergencyHold || s.HoldToStart || s.StopOthersOnStart || s.BlockOtherStarts))throw new InvalidDataException("+ Marker è un’azione esclusiva.");
+        VolumeEnvelope.Validate(s.VolumeEnvelope);CommandPackages.ValidateReferences(s.CommandPackageIds);
         AudioMarkers.Validate(s.Markers);
         MarkerLoops.Validate(s.MarkerLoop,s.Markers);
         MarkerTrims.ValidateLoop(s.MarkerTrim,s.MarkerLoop,s.Markers);
@@ -175,8 +182,8 @@ public static partial class Projects
             int size=JsonSerializer.SerializeToUtf8Bytes(new{s.MidiCommands,s.OscCommands}).Length;
             if(size>6000)throw new InvalidDataException("Comandi dello slot troppo grandi: riduci argomenti o messaggi (massimo 6000 byte).");
         }
-        if(SlotActions.Midi(s.Action) && s.MidiCommands is {Length:0})throw new InvalidDataException("Aggiungi almeno un comando MIDI.");
-        if(SlotActions.Osc(s.Action) && s.OscCommands.Length==0)throw new InvalidDataException("Aggiungi almeno un comando OSC.");
+        if(s.CommandPackageIds.Length==0 && SlotActions.Midi(s.Action) && s.MidiCommands is {Length:0})throw new InvalidDataException("Aggiungi almeno un comando MIDI.");
+        if(s.CommandPackageIds.Length==0 && SlotActions.Osc(s.Action) && s.OscCommands.Length==0)throw new InvalidDataException("Aggiungi almeno un comando OSC.");
     }
     public static void ValidateMidi(MidiSettings m)
     {

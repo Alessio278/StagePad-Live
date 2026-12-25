@@ -154,12 +154,36 @@
     "es": "Elige el marcador que cierra el bucle.",
     "fr": "Choisissez le marqueur qui termine la boucle."
   },
-  "Mette in pausa tutte le tracce conservando le posizioni.": {"en": "Pauses all tracks at their current positions.", "es": "Pone en pausa todas las pistas conservando sus posiciones.", "fr": "Met toutes les pistes en pause en conservant leurs positions."},
-  "Riproduzione audio": {"en": "Audio playback", "es": "Reproducción de audio", "fr": "Lecture audio"},
-  "Attivazione": {"en": "Activation", "es": "Activación", "fr": "Activation"},
-  "Comandi di regia": {"en": "Show controls", "es": "Controles del espectáculo", "fr": "Commandes de régie"},
-  "Uscite dello slot": {"en": "Slot outputs", "es": "Salidas del slot", "fr": "Sorties du slot"},
-  "Pausa globale": {"en": "Global pause", "es": "Pausa global", "fr": "Pause globale"},
+  "Mette in pausa tutte le tracce conservando le posizioni.": {
+    "en": "Pauses all tracks at their current positions.",
+    "es": "Pone en pausa todas las pistas conservando sus posiciones.",
+    "fr": "Met toutes les pistes en pause en conservant leurs positions."
+  },
+  "Riproduzione audio": {
+    "en": "Audio playback",
+    "es": "Reproducción de audio",
+    "fr": "Lecture audio"
+  },
+  "Attivazione": {
+    "en": "Activation",
+    "es": "Activación",
+    "fr": "Activation"
+  },
+  "Comandi di regia": {
+    "en": "Show controls",
+    "es": "Controles del espectáculo",
+    "fr": "Commandes de régie"
+  },
+  "Uscite dello slot": {
+    "en": "Slot outputs",
+    "es": "Salidas del slot",
+    "fr": "Sorties du slot"
+  },
+  "Pausa globale": {
+    "en": "Global pause",
+    "es": "Pausa global",
+    "fr": "Pause globale"
+  },
   "Blocca altri avvii audio mentre questo slot suona": {
     "en": "Block other audio starts while this slot plays",
     "es": "Bloquear otros inicios de audio mientras suena este slot",
@@ -3069,5 +3093,275 @@
     "en": "Trim limits playback without changing the original file. Stop the Slot before applying it. The Loop must stay within the selected interval.",
     "es": "El recorte limita la reproducción sin modificar el archivo original. Detén el Slot antes de aplicarlo. El Loop debe estar dentro del intervalo seleccionado.",
     "fr": "La découpe limite la lecture sans modifier le fichier original. Arrêtez le Slot avant de l’appliquer. Le Loop doit rester dans l’intervalle sélectionné."
+  },
+  "Pacchetti comandi": {
+    "en": "Command packages",
+    "es": "Paquetes de comandos",
+    "fr": "Paquets de commandes"
+  },
+  "Pacchetti comandi MIDI / OSC": {
+    "en": "MIDI / OSC command packages",
+    "es": "Paquetes de comandos MIDI / OSC",
+    "fr": "Paquets de commandes MIDI / OSC"
+  },
+  "Pacchetti comandi (assegnati dalla libreria)": {
+    "en": "Command packages (assigned from library)",
+    "es": "Paquetes de comandos (asignados desde la biblioteca)",
+    "fr": "Paquets de commandes (assignés depuis la bibliothèque)"
+  },
+  "Pacchetti assegnati (sostituiscono i trigger legacy)": {
+    "en": "Assigned packages (replace legacy triggers)",
+    "es": "Paquetes asignados (sustituyen los disparadores anteriores)",
+    "fr": "Paquets assignés (remplacent les déclencheurs précédents)"
+  },
+  "Nessun pacchetto. Creali in Pacchetti comandi.": {
+    "en": "No packages. Create them in Command packages.",
+    "es": "No hay paquetes. Créalos en Paquetes de comandos.",
+    "fr": "Aucun paquet. Créez-les dans Paquets de commandes."
+  },
+  "Nuovo pacchetto": {
+    "en": "New package",
+    "es": "Nuevo paquete",
+    "fr": "Nouveau paquet"
+  },
+  "Duplica selezionato": {
+    "en": "Duplicate selected",
+    "es": "Duplicar selección",
+    "fr": "Dupliquer la sélection"
+  },
+  "Salva pacchetto": {
+    "en": "Save package",
+    "es": "Guardar paquete",
+    "fr": "Enregistrer le paquet"
+  },
+  "Elimina pacchetto": {
+    "en": "Delete package",
+    "es": "Eliminar paquete",
+    "fr": "Supprimer le paquet"
+  },
+  "Nome pacchetto": {
+    "en": "Package name",
+    "es": "Nombre del paquete",
+    "fr": "Nom du paquet"
+  },
+  "Pacchetto salvato.": {
+    "en": "Package saved.",
+    "es": "Paquete guardado.",
+    "fr": "Paquet enregistré."
+  },
+  "Pacchetto eliminato.": {
+    "en": "Package deleted.",
+    "es": "Paquete eliminado.",
+    "fr": "Paquet supprimé."
+  },
+  "Editor audio": {
+    "en": "Audio editor",
+    "es": "Editor de audio",
+    "fr": "Éditeur audio"
+  },
+  "Automazione volume": {
+    "en": "Volume automation",
+    "es": "Automatización de volumen",
+    "fr": "Automatisation du volume"
+  },
+  "Volume fisso (ignora MIDI CC, ripristina al nuovo avvio)": {
+    "en": "Fixed volume (ignore MIDI CC, reset on new start)",
+    "es": "Volumen fijo (ignora MIDI CC, restaura al iniciar)",
+    "fr": "Volume fixe (ignore MIDI CC, rétablit au nouveau départ)"
+  },
+  "Volume fisso %": {
+    "en": "Fixed volume %",
+    "es": "Volumen fijo %",
+    "fr": "Volume fixe %"
+  },
+  "Inizio traccia (hh:mm:ss.fff)": {
+    "en": "Track start (hh:mm:ss.fff)",
+    "es": "Inicio de pista (hh:mm:ss.fff)",
+    "fr": "Début de piste (hh:mm:ss.fff)"
+  },
+  "Fine traccia (hh:mm:ss.fff)": {
+    "en": "Track end (hh:mm:ss.fff)",
+    "es": "Fin de pista (hh:mm:ss.fff)",
+    "fr": "Fin de piste (hh:mm:ss.fff)"
+  },
+  "Inizio alla posizione selezionata": {
+    "en": "Start at selected position",
+    "es": "Inicio en posición seleccionada",
+    "fr": "Début à la position sélectionnée"
+  },
+  "Fine alla posizione selezionata": {
+    "en": "End at selected position",
+    "es": "Fin en posición seleccionada",
+    "fr": "Fin à la position sélectionnée"
+  },
+  "Inizio da marker": {
+    "en": "Start at marker",
+    "es": "Inicio desde marcador",
+    "fr": "Début au marqueur"
+  },
+  "Fine da marker": {
+    "en": "End at marker",
+    "es": "Fin desde marcador",
+    "fr": "Fin au marqueur"
+  },
+  "Taglio da marker (opzionale)": {
+    "en": "Marker trim (optional)",
+    "es": "Recorte por marcador (opcional)",
+    "fr": "Découpe par marqueur (facultative)"
+  },
+  "Applica taglio da marker": {
+    "en": "Apply marker trim",
+    "es": "Aplicar recorte por marcador",
+    "fr": "Appliquer la découpe par marqueur"
+  },
+  "Fade in (ms)": {
+    "en": "Fade in (ms)",
+    "es": "Fundido de entrada (ms)",
+    "fr": "Fondu entrant (ms)"
+  },
+  "Fade out (ms)": {
+    "en": "Fade out (ms)",
+    "es": "Fundido de salida (ms)",
+    "fr": "Fondu sortant (ms)"
+  },
+  "Applica fade": {
+    "en": "Apply fades",
+    "es": "Aplicar fundidos",
+    "fr": "Appliquer les fondus"
+  },
+  "Applica automazione": {
+    "en": "Apply automation",
+    "es": "Aplicar automatización",
+    "fr": "Appliquer l’automatisation"
+  },
+  "Azzera inviluppo": {
+    "en": "Reset envelope",
+    "es": "Restablecer envolvente",
+    "fr": "Réinitialiser l’enveloppe"
+  },
+  "Marker spostato.": {
+    "en": "Marker moved.",
+    "es": "Marcador desplazado.",
+    "fr": "Marqueur déplacé."
+  },
+  "Modifiche audio salvate.": {
+    "en": "Audio edits saved.",
+    "es": "Cambios de audio guardados.",
+    "fr": "Modifications audio enregistrées."
+  },
+  "Clic sulla forma d’onda per creare un punto; trascina per cambiare posizione e volume; clic destro per rimuovere. La linea superiore equivale al 100%, quella inferiore al silenzio.": {
+    "en": "Click the waveform to create a point; drag to change time and volume; right-click to remove. Top is 100%, bottom is silence.",
+    "es": "Haz clic en la onda para crear un punto; arrastra para cambiar tiempo y volumen; clic derecho para eliminar. Arriba es 100%, abajo es silencio.",
+    "fr": "Cliquez sur la forme d’onde pour créer un point, faites-le glisser pour modifier le temps et le volume, clic droit pour supprimer. En haut 100 %, en bas silence."
+  },
+  "Le due sequenze partono insieme; i ritardi sono cumulativi per protocollo. Le modifiche aggiorneranno tutte le assegnazioni.": {
+    "en": "Both sequences start together; delays accumulate per protocol. Edits update all assignments.",
+    "es": "Ambas secuencias empiezan juntas; los retardos se acumulan por protocolo. Los cambios actualizan todas las asignaciones.",
+    "fr": "Les deux séquences démarrent ensemble ; les délais sont cumulatifs par protocole. Les modifications mettent à jour toutes les assignations."
+  },
+  "Editor": {
+    "en": "Editor",
+    "es": "Editor",
+    "fr": "Éditeur"
+  },
+  "Clic per creare un punto, trascina per modificarlo, clic destro per rimuoverlo. Il 100% mantiene il volume dello slot; lo 0% lo azzera.": {
+    "en": "Click to create a point, drag to edit it, right-click to remove it. 100% preserves the slot volume; 0% mutes it.",
+    "es": "Haz clic para crear un punto, arrástralo para modificarlo y haz clic derecho para eliminarlo. El 100% conserva el volumen del pad; el 0% lo silencia.",
+    "fr": "Cliquez pour créer un point, faites-le glisser pour le modifier, clic droit pour le supprimer. 100 % conserve le volume du pad ; 0 % le coupe."
+  },
+  "LIBRERIA COMANDI": {
+    "en": "COMMAND LIBRARY",
+    "es": "BIBLIOTECA DE COMANDOS",
+    "fr": "BIBLIOTHÈQUE DE COMMANDES"
+  },
+  "Libreria comandi MIDI / OSC": {
+    "en": "MIDI / OSC command library",
+    "es": "Biblioteca de comandos MIDI / OSC",
+    "fr": "Bibliothèque de commandes MIDI / OSC"
+  },
+  "Nessun pacchetto. Creali nella LIBRERIA COMANDI.": {
+    "en": "No packages. Create them in the COMMAND LIBRARY.",
+    "es": "No hay paquetes. Créalos en BIBLIOTECA DE COMANDOS.",
+    "fr": "Aucun paquet. Créez-les dans la BIBLIOTHÈQUE DE COMMANDES."
+  },
+  "Riduci zoom": {
+    "en": "Zoom out",
+    "es": "Alejar",
+    "fr": "Zoom arrière"
+  },
+  "Ingrandisci forma d’onda": {
+    "en": "Zoom in on waveform",
+    "es": "Acercar la forma de onda",
+    "fr": "Zoom avant sur l’onde"
+  },
+  "Mostra traccia intera": {
+    "en": "Show full track",
+    "es": "Mostrar pista completa",
+    "fr": "Afficher toute la piste"
+  },
+  "Scorri la forma d’onda": {
+    "en": "Pan waveform",
+    "es": "Desplazar forma de onda",
+    "fr": "Faire défiler l’onde"
+  },
+  "Ctrl / Shift: selezione multipla": {
+    "en": "Ctrl / Shift: multiple selection",
+    "es": "Ctrl / Mayús: selección múltiple",
+    "fr": "Ctrl / Maj : sélection multiple"
+  },
+  "Gli estremi sono già presenti: trascinali in verticale. Clic per aggiungere punti, clic destro per rimuovere i punti interni. Ctrl + rotella per lo zoom. Il 100% conserva il volume dello slot.": {
+    "en": "Endpoints are ready: drag vertically. Click to add points, right-click to remove interior points. Ctrl + wheel to zoom. 100% preserves slot volume.",
+    "es": "Los extremos ya están presentes: arrástralos verticalmente. Clic para añadir puntos, clic derecho para eliminar puntos internos. Ctrl + rueda para zoom. El 100% conserva el volumen del pad.",
+    "fr": "Les extrémités sont déjà présentes : glissez verticalement. Cliquez pour ajouter des points, clic droit pour supprimer les points internes. Ctrl + molette pour zoomer. 100 % préserve le volume du pad."
+  },
+  "{0} marker selezionati: verranno sostituiti solo trigger MIDI/OSC e pacchetti.": {
+    "en": "{0} markers selected: only MIDI/OSC triggers and packages will be replaced.",
+    "es": "{0} marcadores seleccionados: solo se sustituirán disparadores MIDI/OSC y paquetes.",
+    "fr": "{0} repères sélectionnés : seuls les déclencheurs MIDI/OSC et les paquets seront remplacés."
+  },
+  "Applica trigger ai selezionati": {
+    "en": "Apply triggers to selected",
+    "es": "Aplicar disparadores a seleccionados",
+    "fr": "Appliquer aux repères sélectionnés"
+  },
+  "Elimina selezionati": {
+    "en": "Delete selected",
+    "es": "Eliminar seleccionados",
+    "fr": "Supprimer la sélection"
+  },
+  "Sostituire tutti i trigger MIDI/OSC e i pacchetti dei marker selezionati?": {
+    "en": "Replace all MIDI/OSC triggers and packages of the selected markers?",
+    "es": "¿Sustituir todos los disparadores MIDI/OSC y paquetes de los marcadores seleccionados?",
+    "fr": "Remplacer tous les déclencheurs MIDI/OSC et paquets des repères sélectionnés ?"
+  },
+  "Trigger aggiornati sui marker selezionati.": {
+    "en": "Triggers updated on selected markers.",
+    "es": "Disparadores actualizados en los marcadores seleccionados.",
+    "fr": "Déclencheurs mis à jour sur les repères sélectionnés."
+  },
+  "Premi di nuovo per eliminare tutti i marker selezionati.": {
+    "en": "Press again to delete all selected markers.",
+    "es": "Pulsa otra vez para eliminar todos los marcadores seleccionados.",
+    "fr": "Appuyez de nouveau pour supprimer tous les repères sélectionnés."
+  },
+  "Marker selezionati eliminati.": {
+    "en": "Selected markers deleted.",
+    "es": "Marcadores seleccionados eliminados.",
+    "fr": "Repères sélectionnés supprimés."
+  },
+  "Selezione marker non valida o non aggiornata.": {
+    "en": "Invalid or outdated marker selection.",
+    "es": "Selección de marcadores inválida o desactualizada.",
+    "fr": "Sélection de repères non valide ou obsolète."
+  },
+  "Trigger marker mancanti.": {
+    "en": "Missing marker triggers.",
+    "es": "Faltan disparadores de marcador.",
+    "fr": "Déclencheurs de repères manquants."
+  },
+  "Applica trigger": {
+    "en": "Apply triggers",
+    "es": "Aplicar disparadores",
+    "fr": "Appliquer les triggers"
   }
 }

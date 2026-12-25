@@ -8,6 +8,11 @@ namespace StagePad.App;
 internal sealed class WaveformView : FrameworkElement
 {
     private float[] peaks=[];
+    private TimelineViewport viewport=TimelineViewport.Full;
+    internal double SourceAt(double x)=>viewport.ToSource(x/Math.Max(1,ActualWidth));
+    private double ViewX(double normalized)=>viewport.ToView(normalized)*ActualWidth;
+    private double ClippedX(double normalized)=>Math.Clamp(ViewX(normalized),0,ActualWidth);
+    public void SetViewport(TimelineViewport value){if(viewport==value)return;viewport=value;HideHint();geometry=null;BuildMarkerInk();BuildLoopClip();InvalidateVisual();}
     private AudioMarker[] markers=[];
     private sealed record MarkerInk(AudioMarker Marker,double X,SolidColorBrush Brush,Pen Pen,FormattedText? Text,double LabelX);
     private MarkerInk[] markerInk=[];
@@ -21,6 +26,9 @@ internal sealed class WaveformView : FrameworkElement
     static WaveformView()=>CursorPen.Freeze();
     public event Action<double>? SeekRequested,AddMarkerRequested;
     public event Action<string>? EditMarkerRequested;
+    public event Action<string,double>? MarkerMoved;
+    public bool MarkerDragEnabled {get;set;}
+    private AudioMarker? dragged;private double dragX,dragOrigin;
     private readonly DispatcherTimer hoverTimer=new(){Interval=TimeSpan.FromMilliseconds(650)};
     private readonly Popup seekHint=new(){AllowsTransparency=true,StaysOpen=true,IsHitTestVisible=false,PopupAnimation=PopupAnimation.Fade,Placement=PlacementMode.Relative};
     private readonly TextBlock hintText=new(){Foreground=Brushes.White,FontFamily=new FontFamily("Segoe UI"),FontSize=12,MaxWidth=360,TextWrapping=TextWrapping.Wrap};
@@ -32,7 +40,7 @@ internal sealed class WaveformView : FrameworkElement
         seekHint.Child=new Border{Background=Frozen("#1B2B3D"),BorderBrush=Frozen("#3C566F"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(12,8,12,8),Child=hintText};
         hoverTimer.Tick+=(_,_)=>
         {
-            hoverTimer.Stop();if(!IsMouseOver || peaks.Length==0)return;
+            hoverTimer.Stop();if(!L.ShowTooltips || !IsMouseOver || peaks.Length==0)return;
             var marker=HitMarker(hoverPoint.X);
             hintText.Text=marker==null?L.T("Fai doppio clic per saltare a questa posizione"):marker.Label+" · "+AudioMarkers.Format(marker.Seconds)+"\n"+L.T("Doppio clic: vai al marker · clic destro: modifica");
             seekHint.HorizontalOffset=Math.Min(hoverPoint.X,Math.Max(0,ActualWidth-180));seekHint.VerticalOffset=ActualHeight+8;seekHint.IsOpen=true;
@@ -43,8 +51,8 @@ internal sealed class WaveformView : FrameworkElement
         MouseRightButtonUp+=(_,e)=>
         {
             HideHint();if(duration<=0 || peaks.Length==0)return;double x=e.GetPosition(this).X;var marker=HitMarker(x);
-            var menu=new ContextMenu();var item=new MenuItem{Header=L.T(marker==null?"Aggiungi marker qui":"Modifica marker")};
-            item.Click+=(_,_)=>{if(marker==null)AddMarkerRequested?.Invoke(Math.Clamp(x/Math.Max(1,ActualWidth),0,1));else EditMarkerRequested?.Invoke(marker.Id);};menu.Items.Add(item);menu.IsOpen=true;e.Handled=true;
+            double fraction=SourceAt(x);var menu=new ContextMenu();var item=new MenuItem{Header=L.T(marker==null?"Aggiungi marker qui":"Modifica marker")};
+            item.Click+=(_,_)=>{if(marker==null)AddMarkerRequested?.Invoke(fraction);else EditMarkerRequested?.Invoke(marker.Id);};menu.Items.Add(item);menu.IsOpen=true;e.Handled=true;
         };
     }
     private AudioMarker? HitMarker(double x)=>markerInk.Where(m=>Math.Abs(m.X-x)<=9).OrderBy(m=>Math.Abs(m.X-x)).Select(m=>m.Marker).FirstOrDefault();
@@ -52,13 +60,21 @@ internal sealed class WaveformView : FrameworkElement
     protected override void OnMouseLeftButtonDown(System.Windows.Input.MouseButtonEventArgs e)
     {
         HideHint();base.OnMouseLeftButtonDown(e);
+        if(MarkerDragEnabled && e.ClickCount==1 && HitMarker(e.GetPosition(this).X) is {} selected)
+        {dragged=selected;dragOrigin=dragX=e.GetPosition(this).X;CaptureMouse();e.Handled=true;InvalidateVisual();return;}
         if(e.ClickCount==2 && ActualWidth>0 && peaks.Length>0)
         {
             var marker=HitMarker(e.GetPosition(this).X);
-            e.Handled=true;SeekRequested?.Invoke(marker!=null && duration>0?marker.Seconds/duration:Math.Clamp(e.GetPosition(this).X/ActualWidth,0,1));
+            e.Handled=true;SeekRequested?.Invoke(marker!=null && duration>0?marker.Seconds/duration:SourceAt(e.GetPosition(this).X));
         }
     }
-    public void SetPeaks(float[] value){HideHint();peaks=value;geometry=null;InvalidateVisual();}
+    protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
+    {base.OnMouseMove(e);if(dragged!=null && IsMouseCaptured){dragX=Math.Clamp(e.GetPosition(this).X,0,ActualWidth);InvalidateVisual();}}
+    protected override void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+    {base.OnMouseLeftButtonUp(e);if(dragged is not {} marker)return;dragged=null;ReleaseMouseCapture();InvalidateVisual();e.Handled=true;
+     if(Math.Abs(dragX-dragOrigin)>=3 && ActualWidth>0)MarkerMoved?.Invoke(marker.Id,SourceAt(dragX));else EditMarkerRequested?.Invoke(marker.Id);}
+    protected override void OnLostMouseCapture(System.Windows.Input.MouseEventArgs e){dragged=null;InvalidateVisual();base.OnLostMouseCapture(e);}
+    public void SetPeaks(float[] value){HideHint();peaks=value;geometry=null;BuildMarkerInk();BuildLoopClip();InvalidateVisual();}
     public void SetMarkers(AudioMarker[] value,double trackDuration)
     {
         if(duration==trackDuration && AudioMarkers.Same(markers,value,true))return;
@@ -83,7 +99,7 @@ internal sealed class WaveformView : FrameworkElement
     {
         loopClip=null;
         if(loopEnd<=loopStart || ActualWidth<=0 || ActualHeight<=MarkerBand)return;
-        double start=Math.Clamp(loopStart,0,1)*ActualWidth,end=Math.Clamp(loopEnd,0,1)*ActualWidth;
+        double start=ClippedX(loopStart),end=ClippedX(loopEnd);
         if(end<=start)return;
         loopClip=new RectangleGeometry(new Rect(start,MarkerBand,end-start,ActualHeight-MarkerBand));loopClip.Freeze();
     }
@@ -92,8 +108,8 @@ internal sealed class WaveformView : FrameworkElement
         var drawings=new List<MarkerInk>();double nextLabel=0;
         foreach(var marker in markers)
         {
-            if(duration<=0 || marker.Seconds>duration)continue;
-            double x=Math.Clamp(marker.Seconds/duration,0,1)*ActualWidth;
+            if(duration<=0 || marker.Seconds>duration || !viewport.Contains(marker.Seconds/duration))continue;
+            double x=ClippedX(marker.Seconds/duration);
             var brush=Frozen(marker.Color);var pen=new Pen(brush,1);pen.Freeze();
             var text=new FormattedText(marker.Label,System.Globalization.CultureInfo.CurrentUICulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),11,Brushes.White,VisualTreeHelper.GetDpi(this).PixelsPerDip);
             double labelX=Math.Clamp(x+5,0,Math.Max(0,ActualWidth-Math.Min(text.Width,120)));FormattedText? caption=null;
@@ -113,24 +129,28 @@ internal sealed class WaveformView : FrameworkElement
         double top=MarkerBand,center=top+Math.Max(0,ActualHeight-top)/2,amplitude=Math.Max(0,ActualHeight-top)/2;
         if(peaks.Length>0 && geometry==null)
         {
+            // Aggregate visible bins by pixel column, preserving peaks while bounding WPF geometry.
+            int columns=Math.Clamp((int)Math.Ceiling(ActualWidth),2,2000);var visible=new float[columns];
+            for(int i=0;i<columns;i++)
+            {
+                int first=Math.Clamp((int)Math.Floor(viewport.ToSource(i/(double)columns)*peaks.Length),0,peaks.Length-1);
+                int last=Math.Clamp((int)Math.Ceiling(viewport.ToSource((i+1d)/columns)*peaks.Length)-1,first,peaks.Length-1);
+                float max=0;for(int bin=first;bin<=last;bin++)max=Math.Max(max,peaks[bin]);visible[i]=max;
+            }
             var g=new StreamGeometry();using(var c=g.Open())
             {
                 c.BeginFigure(new Point(0,center),true,true);
-                if(peaks.Length==1)c.LineTo(new Point(0,center-peaks[0]*amplitude),true,false);
-                if(peaks.Length==1)c.LineTo(new Point(ActualWidth,center-peaks[0]*amplitude),true,false);
-                for(int i=0;i<peaks.Length && peaks.Length>1;i++)c.LineTo(new Point(i*ActualWidth/Math.Max(1,peaks.Length-1),center-peaks[i]*amplitude),true,false);
-                if(peaks.Length==1)c.LineTo(new Point(ActualWidth,center+peaks[0]*amplitude),true,false);
-                if(peaks.Length==1)c.LineTo(new Point(0,center+peaks[0]*amplitude),true,false);
-                for(int i=peaks.Length-1;i>=0 && peaks.Length>1;i--)c.LineTo(new Point(i*ActualWidth/Math.Max(1,peaks.Length-1),center+peaks[i]*amplitude),true,false);
+                for(int i=0;i<columns;i++)c.LineTo(new Point(i*ActualWidth/(columns-1),center-visible[i]*amplitude),true,false);
+                for(int i=columns-1;i>=0;i--)c.LineTo(new Point(i*ActualWidth/(columns-1),center+visible[i]*amplitude),true,false);
             }
             g.Freeze();geometry=g;
         }
         if(geometry!=null)
         {
             dc.DrawGeometry(Ink,null,geometry);
-            if(position>0)
+            if(position>viewport.Start)
             {
-                dc.PushClip(new RectangleGeometry(new Rect(0,MarkerBand,position*ActualWidth,ActualHeight-MarkerBand)));
+                dc.PushClip(new RectangleGeometry(new Rect(0,MarkerBand,ClippedX(position),ActualHeight-MarkerBand)));
                 dc.DrawGeometry(Brushes.Goldenrod,null,geometry);
                 dc.Pop();
             }
@@ -139,14 +159,15 @@ internal sealed class WaveformView : FrameworkElement
                 dc.PushClip(loopClip);dc.DrawGeometry(LoopWaveInk,null,geometry);dc.Pop();
             }
         }
-        if(trimStart>0)dc.DrawRectangle(TrimInk,null,new Rect(0,MarkerBand,Math.Clamp(trimStart,0,1)*ActualWidth,ActualHeight-MarkerBand));
-        if(trimEnd<1)dc.DrawRectangle(TrimInk,null,new Rect(Math.Clamp(trimEnd,0,1)*ActualWidth,MarkerBand,(1-Math.Clamp(trimEnd,0,1))*ActualWidth,ActualHeight-MarkerBand));
+        if(trimStart>viewport.Start)dc.DrawRectangle(TrimInk,null,new Rect(0,MarkerBand,ClippedX(trimStart),ActualHeight-MarkerBand));
+        if(trimEnd<viewport.End)dc.DrawRectangle(TrimInk,null,new Rect(ClippedX(trimEnd),MarkerBand,ActualWidth-ClippedX(trimEnd),ActualHeight-MarkerBand));
         foreach(var item in markerInk)
         {
             dc.DrawLine(item.Pen,new Point(item.X,MarkerBand),new Point(item.X,ActualHeight));
             dc.DrawRoundedRectangle(item.Brush,null,new Rect(Math.Clamp(item.X-4,0,Math.Max(0,ActualWidth-8)),15,8,7),2,2);
             if(item.Text!=null)dc.DrawText(item.Text,new Point(item.LabelX,0));
         }
-        double cursor=position*ActualWidth;dc.DrawLine(CursorPen,new Point(cursor,MarkerBand),new Point(cursor,ActualHeight));
+        if(dragged!=null)dc.DrawLine(new Pen(Brushes.Goldenrod,2),new Point(dragX,MarkerBand),new Point(dragX,ActualHeight));
+        if(viewport.Contains(position)){double cursor=ClippedX(position);dc.DrawLine(CursorPen,new Point(cursor,MarkerBand),new Point(cursor,ActualHeight));}
     }
 }

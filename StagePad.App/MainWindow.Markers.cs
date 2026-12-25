@@ -34,20 +34,22 @@ internal sealed partial class MainWindow
     {
         var row=new StackPanel{Orientation=Orientation.Vertical,Margin=new Thickness(0,3,0,0)};
         addMarkerButton=Button("+ Marker",QuickAddMarker);
-        manageMarkersButton=Button("Gestisci marker",()=>{OpenMarkers(SelectedPlayerPosition());return Task.CompletedTask;});
+        manageMarkersButton=Button("Editor audio",()=>{OpenMarkers(SelectedPlayerPosition());return Task.CompletedTask;});
         row.Children.Add(addMarkerButton);row.Children.Add(manageMarkersButton);return row;
     }
     private async Task QuickAddMarker()
     {
-        if(last?.Project==null || (uint)current>=last.Slots.Length || last.ShowLocked)return;
-        double position=SelectedPlayerPosition();
-        var slot=last.Slots[current];
-        if(slot.State!="Playing")
-        {var window=OpenMarkers(position);if(window!=null)await window.AddAt(position);return;}
-        var markers=last.Project.Slots[current].Markers;
-        var marker=new AudioMarker{Seconds=Math.Clamp(position,0,slot.Duration),Label="Marker "+(markers.Length+1)};
-        var reply=await SendReply(new("marker-add",current,Origin:last.Instance,SourceRevision:slot.Revision,Marker:marker));
+        if(QuickMarkerRequest(last,current,SelectedPlayerPosition()) is not {} request)return;
+        var reply=await SendReply(request);
         if(!reply.Ok)Warn(reply.Error??"Comando non riuscito.");
+    }
+    internal static Request? QuickMarkerRequest(StateInfo? state,int slotIndex,double position)
+    {
+        if(state?.Project==null || state.ShowLocked || (uint)slotIndex>=state.Slots.Length || (uint)slotIndex>=state.Project.Slots.Length)return null;
+        var slot=state.Slots[slotIndex];var markers=state.Project.Slots[slotIndex].Markers;
+        if(slot.Loading || slot.Duration<=0 || markers.Length>=AudioMarkers.Maximum)return null;
+        var marker=new AudioMarker{Seconds=Math.Clamp(position,0,slot.Duration),Label="Marker "+(markers.Length+1)};
+        return new("marker-add",slotIndex,Origin:state.Instance,SourceRevision:slot.Revision,Marker:marker);
     }
     private double SelectedPlayerPosition()
     {

@@ -15,7 +15,7 @@ public sealed class HoldActivation
 }
 public static class SlotContent
 {
-    public static bool Configured(SlotSettings s)=>s.Action==SlotAction.Marker || s.EmergencyPauseAll || SlotActions.Audio(s.Action) && !string.IsNullOrWhiteSpace(s.File) || SlotActions.Midi(s.Action) && SlotActions.MidiList(s).Length>0 || SlotActions.Osc(s.Action) && s.OscCommands.Length>0;
+    public static bool Configured(SlotSettings s)=>s.Action==SlotAction.Marker || s.EmergencyPauseAll || s.CommandPackageIds.Length>0 || SlotActions.Audio(s.Action) && !string.IsNullOrWhiteSpace(s.File) || SlotActions.Midi(s.Action) && SlotActions.MidiList(s).Length>0 || SlotActions.Osc(s.Action) && s.OscCommands.Length>0;
 }
 public sealed record CommandDefaults
 {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using StagePad.Core;
 
 namespace StagePad.App;
 public static class Program
@@ -12,7 +13,7 @@ public static class Program
         string normalRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StagePad");
         if(Environment.GetEnvironmentVariable("STAGEPAD_DATA_DIR") is {} custom && Path.GetFullPath(custom).TrimEnd(Path.DirectorySeparatorChar).Equals(Path.Combine(normalRoot,"preview-markers"),StringComparison.OrdinalIgnoreCase))Environment.SetEnvironmentVariable("STAGEPAD_DATA_DIR",normalRoot);
         Log.Start(role.TrimStart('-'));
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Warn("fatal", e.ExceptionObject.ToString() ?? "Errore fatale");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => { Log.Warn("fatal", e.ExceptionObject.ToString() ?? "Errore fatale");Log.Flush(250); };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("task", e.Exception); e.SetObserved(); };
         try
         {
@@ -31,7 +32,7 @@ public static class Program
         }
         catch(Exception ex)
         {
-            Log.Error("main",ex);
+            Log.Error("main",ex);Log.Flush(250);
             if(role=="--check-ui-assets")try{Directory.CreateDirectory(Log.Root);File.WriteAllText(Path.Combine(Log.Root,"ui-check-error.txt"),ex.ToString());}catch{}
             return 2;
         }
@@ -80,7 +81,7 @@ public static class Program
         var processes = new Dictionary<string, Process>();
         var launched = new Dictionary<string, long>();
         var failures = roles.ToDictionary(r => r, _ => 0);
-        var missingSince = roles.ToDictionary(r => r, _ => 0L);
+        var health = roles.ToDictionary(r => r, _ => new WatchdogHealth());
         bool closing=false;long nextProbe=0;
         try
         {
@@ -99,7 +100,7 @@ public static class Program
                     try
                     {
                         var replacement = Launch(role, pipe); child.Dispose(); processes[role] = replacement;
-                        launched[role] = Environment.TickCount64; missingSince[role] = 0; failures[role]++;
+                        launched[role] = Environment.TickCount64; health[role].Reset(); failures[role]++;
                     }
                     catch (Exception ex) { Log.Error("watchdog-restart", ex); launched[role] = Environment.TickCount64; failures[role]++; }
                 }
@@ -116,25 +117,16 @@ public static class Program
                         string role = roles[i]; var child = processes[role];
                         if (child.HasExited || Environment.TickCount64 - launched[role] < 30000) continue;
                         long beat = i switch { 0 => replies[i]?.State?.Heartbeat ?? 0, 1 or 2 => replies[i]?.Midi?.Heartbeat ?? 0, _ => replies[i]?.UiBeat ?? 0 };
-                        if (beat == 0)
+                        long now=Environment.TickCount64;
+                        bool dualStall=i==0 && replies[i]?.State is {} state && now-state.DeviceHeartbeat>WatchdogHealth.TimeoutMs && now-state.RenderHeartbeat>WatchdogHealth.TimeoutMs;
+                        if (health[role].Observe(now,beat,dualStall))
                         {
-                            if (missingSince[role] == 0) missingSince[role] = Environment.TickCount64;
-                        }
-                        else missingSince[role] = 0;
-                        bool stale = beat == 0 ? Environment.TickCount64 - missingSince[role] > 30000 : Environment.TickCount64 - beat > 30000;
-                        if (i == 0 && replies[i]?.State is { } state)
-                        {
-                            bool deviceStalled = Environment.TickCount64 - state.DeviceHeartbeat > 30000;
-                            bool renderStalled = Environment.TickCount64 - state.RenderHeartbeat > 30000;
-                            stale |= deviceStalled && renderStalled;
-                        }
-                        if (stale)
-                        {
-                            Log.Warn("watchdog", $"Heartbeat assente: recupero solo {role}.");
+                            string age=beat<=0?"assente":$"{now-beat} ms";
+                            Log.Warn("watchdog",$"Heartbeat non sano ({age}; osservazioni consecutive {health[role].UnhealthyDurationMs} ms; device/render fermi {dualStall}): recupero solo {role}.");
                             try { child.Kill(); child.WaitForExit(1000); }
                             catch (Exception ex) { Log.Warn("watchdog-kill", ex.Message); }
                         }
-                        else if (Environment.TickCount64 - launched[role] > 60000) failures[role] = 0;
+                        else if (health[role].UnhealthyDurationMs==0 && beat>0 && now-beat<=WatchdogHealth.TimeoutMs && !dualStall && now-launched[role]>60000) failures[role] = 0;
                     }
                 }
                 Thread.Sleep(100);
@@ -190,7 +182,7 @@ public static class Program
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/StagePad;component/Ui/Theme.xaml", UriKind.Absolute) });
         app.DispatcherUnhandledException += (_, e) =>
         {
-            Log.Error("ui-dispatcher", e.Exception);
+            Log.Error("ui-dispatcher", e.Exception);Log.Flush(250);
             // Do not continue with potentially corrupted UI state; supervisor restores it.
             e.Handled = true; Environment.Exit(2);
         };
